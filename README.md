@@ -69,7 +69,8 @@ Give the canvas a size in CSS. Lengths are in metres, Y is up, and the origin is
 
 - `water.colliders` and `water.emitters` are plain arrays. Change them whenever you like.
 - `water.gravity`, `water.viscosity` and `water.setAppearance()` work while it runs.
-- `water.camera`, `play()`, `pause()`, `reset()` and `destroy()` do what they say.
+- `water.camera` has an `azimuth`, `elevation`, `zoom` and `target`. Set `target` every frame to follow something.
+- `play()`, `pause()`, `reset()` and `destroy()` do what they say.
 - The simulation pauses by itself while it is off screen.
 
 ### Things that float

@@ -16,7 +16,15 @@ export class Waves {
   #along = 0;
   #across = 0;
 
-  constructor(buttons: Iterable<HTMLElement>) {
+  /**
+   * `rhythm` is how fast to rock along and across the tank, in radians per second. Keep it clear of
+   * the rhythms the water sloshes at by itself, or the waves keep growing. Two unrelated values
+   * make a pattern that never settles.
+   */
+  constructor(
+    buttons: Iterable<HTMLElement>,
+    readonly rhythm: readonly [along: number, across: number],
+  ) {
     onChoice(buttons, (button) => (this.#target = STRENGTHS[button.dataset.waves!]!));
   }
 
@@ -25,11 +33,13 @@ export class Waves {
     this.#along += (this.#target[0] - this.#along) * follow;
     this.#across += (this.#target[1] - this.#across) * follow;
 
-    // The two directions have unrelated rhythms, so the pattern never settles. They stay clear of
-    // the rhythms the water sloshes at by itself, about 0.6, 1.8 and 2.8 along the tank and 1.0 and
-    // 2.9 across it. Hitting one would make the waves keep growing.
+    const [along, across] = this.rhythm;
     const t = water.time;
     const [, down] = water.gravity;
-    water.gravity = [this.#along * Math.sin(t * 2.3), down, this.#across * Math.sin(t * 2 + 1)];
+    water.gravity = [
+      this.#along * Math.sin(t * along),
+      down,
+      this.#across * Math.sin(t * across + 1),
+    ];
   }
 }

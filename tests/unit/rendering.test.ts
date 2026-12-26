@@ -53,6 +53,15 @@ describe('OrbitCamera', () => {
     expect(hitsBox(camera.ray(0.99, 0.99, 1.5), min, max)).toBe(false);
   });
 
+  it('follows its target', () => {
+    const camera = new OrbitCamera(min, max);
+    const before = camera.frame(1).position;
+    camera.target = [camera.target[0] + 1, camera.target[1], camera.target[2]];
+    const after = camera.frame(1).position;
+    expect(after[0] - before[0]).toBeCloseTo(1);
+    expect(after[2] - before[2]).toBeCloseTo(0);
+  });
+
   it('does not go under the floor', () => {
     const camera = new OrbitCamera(min, max);
     camera.elevation = -40;

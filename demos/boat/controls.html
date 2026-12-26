@@ -1,0 +1,29 @@
+<section class="controls">
+  <p id="waves-label">Waves</p>
+  <div class="choice" role="group" aria-labelledby="waves-label">
+    <button type="button" data-waves="calm" aria-pressed="true">Calm</button>
+    <button type="button" data-waves="gentle" aria-pressed="false">Gentle</button>
+    <button type="button" data-waves="rough" aria-pressed="false">Rough</button>
+  </div>
+  <p id="speed-label">Boat speed</p>
+  <div class="choice" role="group" aria-labelledby="speed-label">
+    <button type="button" data-speed="slow" aria-pressed="false">Slow</button>
+    <button type="button" data-speed="normal" aria-pressed="true">Normal</button>
+    <button type="button" data-speed="fast" aria-pressed="false">Fast</button>
+  </div>
+  <p id="helm-label">Drive with WASD or arrow keys</p>
+  <div class="helm" role="group" aria-labelledby="helm-label">
+    <button type="button" data-command="forward" aria-label="Forward" style="grid-area: forward">
+      ↑
+    </button>
+    <button type="button" data-command="left" aria-label="Turn left" style="grid-area: left">
+      ←
+    </button>
+    <button type="button" data-command="back" aria-label="Reverse" style="grid-area: back">
+      ↓
+    </button>
+    <button type="button" data-command="right" aria-label="Turn right" style="grid-area: right">
+      →
+    </button>
+  </div>
+</section>

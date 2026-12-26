@@ -36,13 +36,15 @@ export class OrbitCamera {
   zoom: number;
   #elevation: number;
 
-  /** The point the camera looks at. */
-  readonly target: Vec3;
+  /** The point the camera looks at. Starts at the centre of the tank. Move it to follow something. */
+  target: Vec3;
+  readonly #center: Vec3;
   /** Half the size of the box. */
   readonly #extent: Vec3;
 
   constructor(min: Vec3, max: Vec3, options: CameraOptions = {}) {
-    this.target = scale(add(min, max), 0.5);
+    this.#center = scale(add(min, max), 0.5);
+    this.target = this.#center;
     this.#extent = scale(subtract(max, min), 0.5);
     this.azimuth = options.azimuth ?? 28;
     this.zoom = options.zoom ?? 1;
@@ -75,7 +77,7 @@ export class OrbitCamera {
     const fit = this.#fitDistance(forward, right, up, halfWidth, halfHeight);
     const distance = (fit * MARGIN) / this.zoom;
     const position = subtract(this.target, scale(forward, distance));
-    const reach = length(this.#extent) * 1.5;
+    const reach = length(this.#extent) * 1.5 + length(subtract(this.target, this.#center));
     const near = Math.max(distance - reach, distance * 0.01);
 
     return {
