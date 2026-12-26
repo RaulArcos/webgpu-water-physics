@@ -34,10 +34,11 @@ export const BOATS: Readonly<Record<string, BoatType>> = {
   },
   freighter: {
     model: 'freighter',
-    size: [2.8, 0.85, 0.92],
-    density: 340,
+    size: [2.8, 0.8, 0.92],
+    // Light, so that rough waves do not flood its deck and pull it under.
+    density: 240,
     color: '#2b3a42',
-    thrust: 560,
+    thrust: 300,
     turnRate: 0.9,
   },
 };
