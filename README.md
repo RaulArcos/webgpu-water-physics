@@ -2,6 +2,12 @@
 
 Particle-based water for the browser. MLS-MPM on WebGPU compute shaders, written in TypeScript.
 
+![A small workboat speeding across a tank, leaving a wake and bumping a buoy](docs/images/boat.gif)
+
+![Water streaming past a boat that is held still](docs/images/stream.gif)
+
+These are the `boat` and `stream` demos at their default particle counts, about 200,000, rendered at full speed. A slower GPU shows them in slow motion.
+
 No runtime dependencies, about 27 kB gzipped.
 
 ## Use it
