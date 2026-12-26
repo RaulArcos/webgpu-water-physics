@@ -1,7 +1,7 @@
 import { StructArray } from '../gpu/struct';
 import { angularVelocity, NO_ROTATION, type Quaternion } from '../math/quaternion';
 import { length, scale, subtract, type Vec3 } from '../math/vec3';
-import { colliderExtent, massProperties, SHAPE_IDS, type Collider } from './collider';
+import { colliderExtent, massProperties, shapeId, type Collider } from './collider';
 import { PARTICLES_PER_CELL, type SimulationConfig } from './config';
 import { ColliderLayout, MAX_COLLIDERS } from './layouts';
 
@@ -192,7 +192,7 @@ export class ColliderSet {
     const data = new StructArray(ColliderLayout);
     data.set(0, {
       center: scale(subtract(position, tankOrigin), 1 / cellSize),
-      shape: SHAPE_IDS[collider.shape],
+      shape: shapeId(collider),
       extent,
       radius: length(extent),
       velocity: scale(velocity, timeStep / cellSize),

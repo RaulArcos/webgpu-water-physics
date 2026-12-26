@@ -29,11 +29,11 @@ fn intersectBox(origin: vec3f, direction: vec3f, low: vec3f, high: vec3f) -> Box
 
 // The solver's copy of a collider, converted from cells to world space.
 fn worldCollider(index: u32) -> Collider {
-  var collider = colliders[index];
+  var collider = loadCollider(index);
   collider.center = collider.center * frame.cellSize + frame.tankMin;
   collider.extent *= frame.cellSize;
   collider.radius *= frame.cellSize;
-  if (collider.shape == SHAPE_BOAT) {
+  if (isBoat(collider.shape)) {
     // Make room for the mast.
     collider.radius = length(collider.extent * vec3f(1.0, BOAT_TOP, 1.0));
   }
@@ -57,7 +57,7 @@ fn intersectCollider(collider: Collider, origin: vec3f, direction: vec3f) -> f32
   let localOrigin = unrotate(collider.rotation, offset);
   let localDirection = unrotate(collider.rotation, direction);
   var top = collider.extent;
-  if (collider.shape == SHAPE_BOAT) {
+  if (isBoat(collider.shape)) {
     top.y *= BOAT_TOP;
   }
   let hit = intersectBox(localOrigin, localDirection, -collider.extent, top);
@@ -67,24 +67,31 @@ fn intersectCollider(collider: Collider, origin: vec3f, direction: vec3f) -> f32
   if (collider.shape == SHAPE_BOX) {
     return select(NO_HIT, hit.near, hit.near > 0.0);
   }
-  return marchBoat(localOrigin, localDirection, collider.extent, max(hit.near, 0.0), hit.far);
+  return marchBoat(
+    collider.shape,
+    localOrigin,
+    localDirection,
+    collider.extent,
+    max(hit.near, 0.0),
+    hit.far,
+  );
 }
 
 fn colliderNormal(collider: Collider, point: vec3f) -> vec3f {
-  if (collider.shape != SHAPE_BOAT) {
+  if (!isBoat(collider.shape)) {
     return colliderSurface(collider, point).normal;
   }
   let local = unrotate(collider.rotation, point - collider.center);
-  return rotate(collider.rotation, boatNormal(local, collider.extent));
+  return rotate(collider.rotation, boatNormal(collider.shape, local, collider.extent));
 }
 
 fn colliderMaterial(index: u32, collider: Collider, point: vec3f) -> Material {
   let color = colliderColors[index].rgb;
-  if (collider.shape != SHAPE_BOAT) {
+  if (!isBoat(collider.shape)) {
     return Material(color, 0.0);
   }
   let local = unrotate(collider.rotation, point - collider.center);
-  return boatMaterial(local, collider.extent, color);
+  return boatMaterial(collider.shape, local, collider.extent, color);
 }
 
 fn shadeCollider(material: Material, point: vec3f, normal: vec3f, direction: vec3f) -> vec4f {

@@ -1,6 +1,6 @@
 import { WaterError } from './errors';
 import { FrameLoop } from './frame-loop';
-import { requestDevice } from './gpu/device';
+import { buildOnGpu, requestDevice } from './gpu/device';
 import { PointerControls, type InteractionOptions } from './interaction/pointer-controls';
 import { createRandom } from './math/random';
 import type { Vec3 } from './math/vec3';
@@ -67,7 +67,7 @@ export interface WaterOptions {
    * down. A lower value keeps the speed on slow devices, but costs them more frames.
    */
   realTimeFps?: number;
-  /** Called if the GPU goes away while running. */
+  /** Called if the GPU goes away or refuses a command while running. The water is destroyed. */
   onError?: (error: WaterError) => void;
 }
 
@@ -89,7 +89,9 @@ export async function createWater(
 ): Promise<Water> {
   const device = await requestDevice();
   try {
-    return new Water(device, canvas, options);
+    const water = await buildOnGpu(device, () => new Water(device, canvas, options));
+    if (options.autoplay ?? true) water.play();
+    return water;
   } catch (error) {
     device.destroy();
     throw error;
@@ -188,16 +190,23 @@ export class Water {
     });
     this.reset();
 
-    void device.lost.then((info) => {
+    const fail = (error: WaterError) => {
       if (this.#destroyed) return;
       this.destroy();
-      options.onError?.(new WaterError('device-lost', info.message));
+      options.onError?.(error);
+    };
+    void device.lost.then((info) => {
+      // Destroyed on purpose, for example because `createWater` failed.
+      if (info.reason !== 'destroyed') fail(new WaterError('device-lost', info.message));
+    });
+    // A refused command would come back every frame, with nothing on the screen moving.
+    device.addEventListener('uncapturederror', ({ error }) => {
+      fail(new WaterError('gpu-error', error.message));
     });
 
     this.#loop = new FrameLoop(canvas, (elapsed) => this.#advance(elapsed));
     this.#resizeObserver = new ResizeObserver(() => this.#resize());
     this.#resizeObserver.observe(canvas);
-    this.#loop.running = options.autoplay ?? true;
   }
 
   get gravity(): Vec3 {

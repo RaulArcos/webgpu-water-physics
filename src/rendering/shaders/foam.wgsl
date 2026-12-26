@@ -50,7 +50,7 @@ fn vertexMain(
   @builtin(instance_index) instance: u32,
 ) -> FoamVertex {
   var out: FoamVertex;
-  let bubble = foam[instance];
+  let bubble = loadFoamParticle(instance);
   if (bubble.life <= 0.0) {
     // Outside the view, so nothing is drawn.
     out.clip = vec4f(2.0, 2.0, 2.0, 1.0);

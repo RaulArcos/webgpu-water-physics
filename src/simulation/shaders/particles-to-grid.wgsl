@@ -18,7 +18,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.particleCount) {
     return;
   }
-  let particle = particles[id.x];
+  let particle = loadParticle(id.x);
   let density = max(particle.density, 1e-3);
 
   // Bulk viscosity resists only compression and expansion. It stops the pool from ringing like a

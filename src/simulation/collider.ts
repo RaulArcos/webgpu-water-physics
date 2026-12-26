@@ -38,10 +38,18 @@ export interface BoxCollider extends ColliderBase {
   readonly size: Vec3;
 }
 
-/** A small boat with its bow towards +X. */
+/** `dinghy` is a small open boat, and `freighter` a cargo ship with containers. */
+export type BoatModel = 'dinghy' | 'workboat' | 'freighter';
+
+/** A boat with its bow towards +X. */
 export interface BoatCollider extends ColliderBase {
   readonly shape: 'boat';
-  /** Length, height from keel to cabin roof, and width. The mast is taller than that. */
+  /** What kind of boat it is. Defaults to `workboat`. */
+  readonly model?: BoatModel;
+  /**
+   * Length, height from keel to cabin roof, and width. Masts are taller than that. A dinghy has no
+   * cabin, and its sides reach a bit over half the height.
+   */
   readonly size: Vec3;
 }
 
@@ -49,10 +57,20 @@ export interface BoatCollider extends ColliderBase {
 export type Collider = SphereCollider | BoxCollider | BoatCollider;
 
 /** Values of `shape` in the shaders. 0 marks an unused slot. */
-export const SHAPE_IDS = { sphere: 1, box: 2, boat: 3 } as const;
+export const SHAPE_IDS = { sphere: 1, box: 2, workboat: 3, dinghy: 4, freighter: 5 } as const;
 
-/** Volume of the boat relative to its bounding box. Matches `boatDistance` in collider.wgsl. */
-const BOAT_FILL = 0.36;
+export function shapeId(collider: Collider): number {
+  return SHAPE_IDS[collider.shape === 'boat' ? boatModel(collider) : collider.shape];
+}
+
+/** Volumes relative to the bounding box. Matches `boatDistance` in collider.wgsl. */
+const BOAT_FILLS: Readonly<Record<BoatModel, number>> = {
+  dinghy: 0.3,
+  workboat: 0.36,
+  freighter: 0.41,
+};
+
+const boatModel = ({ model = 'workboat' }: BoatCollider): BoatModel => model;
 
 /** Half the size on each axis. */
 export function colliderExtent(collider: Collider): Vec3 {
@@ -79,7 +97,8 @@ export function massProperties(collider: Collider): MassProperties | null {
     return { mass, inertia: [moment, moment, moment] };
   }
   const [x, y, z] = collider.size;
-  const mass = density * x * y * z * (collider.shape === 'boat' ? BOAT_FILL : 1);
+  const mass =
+    density * x * y * z * (collider.shape === 'boat' ? BOAT_FILLS[boatModel(collider)] : 1);
   return {
     mass,
     inertia: [

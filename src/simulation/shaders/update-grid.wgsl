@@ -51,15 +51,16 @@ fn collideWithSolids(velocity: vec3f, position: vec3f, mass: f32) -> vec3f {
     if (colliders[i].shape == SHAPE_NONE) {
       continue;
     }
-    let surface = colliderSurface(colliders[i], position);
+    let collider = loadCollider(i);
+    let surface = colliderSurface(collider, position);
     if (surface.distance >= 0.0) {
       continue;
     }
-    let approach = dot(result - colliderVelocityAt(colliders[i], position), surface.normal);
+    let approach = dot(result - colliderVelocityAt(collider, position), surface.normal);
     let push = -surface.normal * min(approach, 0.0);
     result += push;
-    if (colliders[i].inverseMass > 0.0) {
-      react(i, position - colliders[i].center, -push * mass);
+    if (collider.inverseMass > 0.0) {
+      react(i, position - collider.center, -push * mass);
     }
   }
   return result;

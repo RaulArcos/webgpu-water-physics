@@ -55,14 +55,19 @@ describe.skipIf(!device)('floating solids', () => {
     expect(boat.position[1]).toBeGreaterThan(0.3);
   });
 
-  it('floats a boat level', async () => {
+  it.each([
+    ['dinghy', 400],
+    ['workboat', 420],
+    ['freighter', 340],
+  ] as const)('floats a %s level', async (model, density) => {
     simulation = createSimulation({ tank: { width: 1.4, height: 0.6, depth: 0.8 }, cells: 60_000 });
     pour(simulation, simulation.config.tankOrigin, [0.7, 0.3, 0.4]);
     const boat: Collider = {
       shape: 'boat',
+      model,
       position: [0, 0.34, 0],
       size: [0.8, 0.33, 0.31],
-      density: 420,
+      density,
     };
     simulation.setColliders([boat], 0);
     await run(simulation, 5);

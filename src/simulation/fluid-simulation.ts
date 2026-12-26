@@ -4,7 +4,15 @@ import type { Collider } from './collider';
 import { ColliderSet } from './collider-set';
 import { PARTICLES_PER_CELL, worldToGrid, type SimulationConfig } from './config';
 import { Foam } from './foam';
-import { ColliderLayout, MAX_COLLIDERS, ParticleLayout, SimulationParams } from './layouts';
+import {
+  colliderStructWgsl,
+  MAX_COLLIDERS,
+  ParticleLayout,
+  particleWgsl,
+  SimulationParams,
+  storeColliderWgsl,
+  storeParticleWgsl,
+} from './layouts';
 import accumulatorWgsl from './shaders/accumulator.wgsl?raw';
 import colliderWgsl from './shaders/collider.wgsl?raw';
 import gridToParticlesWgsl from './shaders/grid-to-particles.wgsl?raw';
@@ -111,15 +119,11 @@ export class FluidSimulation {
 
     this.setViscosity(config.viscosity);
 
-    const colliderModule = [
-      ColliderLayout.wgsl,
-      `const MAX_COLLIDERS = ${MAX_COLLIDERS};\n`,
-      colliderWgsl,
-    ];
+    const colliderModule = [colliderStructWgsl, colliderWgsl];
     this.#particlesToGrid = createStage(
       device,
       'particles to grid',
-      [ParticleLayout.wgsl, kernelWgsl, accumulatorWgsl, particlesToGridWgsl],
+      [particleWgsl, kernelWgsl, accumulatorWgsl, particlesToGridWgsl],
       [this.#paramsBuffer, this.particleBuffer, this.#accumulatorBuffer],
     );
     this.#updateGrid = createStage(
@@ -137,13 +141,13 @@ export class FluidSimulation {
     this.#moveColliders = createStage(
       device,
       'move colliders',
-      [...colliderModule, reactionWgsl, moveCollidersWgsl],
+      [...colliderModule, storeColliderWgsl, reactionWgsl, moveCollidersWgsl],
       [this.#paramsBuffer, this.colliders.buffer, this.#reactionBuffer],
     );
     this.#gridToParticles = createStage(
       device,
       'grid to particles',
-      [...colliderModule, ParticleLayout.wgsl, kernelWgsl, gridToParticlesWgsl],
+      [...colliderModule, particleWgsl, storeParticleWgsl, kernelWgsl, gridToParticlesWgsl],
       [this.#paramsBuffer, this.particleBuffer, this.#gridBuffer, this.colliders.buffer],
     );
     this.foam = new Foam(device, {

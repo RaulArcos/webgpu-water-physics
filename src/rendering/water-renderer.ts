@@ -1,7 +1,7 @@
 import { StructArray } from '../gpu/struct';
 import { PARTICLES_PER_CELL } from '../simulation/config';
 import type { FluidSimulation } from '../simulation/fluid-simulation';
-import { ColliderLayout, MAX_COLLIDERS, ParticleLayout } from '../simulation/layouts';
+import { colliderStructWgsl, MAX_COLLIDERS, ParticleLayout } from '../simulation/layouts';
 import colliderWgsl from '../simulation/shaders/collider.wgsl?raw';
 import type { ResolvedAppearance } from './appearance';
 import { Caustics } from './caustics';
@@ -284,8 +284,7 @@ function createPipelines(
       label: 'composite',
       code: [
         FrameLayout.wgsl,
-        ColliderLayout.wgsl,
-        `const MAX_COLLIDERS = ${MAX_COLLIDERS};\n`,
+        colliderStructWgsl,
         colliderWgsl,
         fullscreenWgsl,
         cameraRayWgsl,

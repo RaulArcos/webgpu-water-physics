@@ -3,7 +3,10 @@
 const SHAPE_NONE = 0u;
 const SHAPE_SPHERE = 1u;
 const SHAPE_BOX = 2u;
-const SHAPE_BOAT = 3u;
+// Boats come last, so every shape from here on is one.
+const SHAPE_WORKBOAT = 3u;
+const SHAPE_DINGHY = 4u;
+const SHAPE_FREIGHTER = 5u;
 
 struct Surface {
   // Negative inside the solid.
@@ -22,6 +25,10 @@ fn unrotate(rotation: vec4f, v: vec3f) -> vec3f {
 
 fn colliderVelocityAt(collider: Collider, point: vec3f) -> vec3f {
   return collider.velocity + cross(collider.angularVelocity, point - collider.center);
+}
+
+fn isBoat(shape: u32) -> bool {
+  return shape >= SHAPE_WORKBOAT;
 }
 
 fn boxDistance(point: vec3f, extent: vec3f) -> f32 {
@@ -61,15 +68,30 @@ fn hullDistance(point: vec3f, extent: vec3f, section: HullSection, top: f32) -> 
   );
 }
 
-// The solid that the water feels: a hull with a flat deck and a cabin. The renderer draws a more
-// detailed boat with the same outline, see boat.wgsl.
-fn boatDistance(point: vec3f, extent: vec3f) -> f32 {
+// The solid that the water feels: a hull with a flat deck and what stands on it. The renderer draws
+// a more detailed boat with the same outline, see boat.wgsl.
+fn boatDistance(shape: u32, point: vec3f, extent: vec3f) -> f32 {
   let section = hullSection(point, extent);
+  let hull = hullDistance(point, extent, section, section.deck);
+  if (shape == SHAPE_DINGHY) {
+    return hull;
+  }
+  if (shape == SHAPE_FREIGHTER) {
+    let bridge = boxDistance(
+      point - extent * vec3f(-0.7, 0.45, 0.0),
+      extent * vec3f(0.16, 0.5, 0.6),
+    );
+    let cargo = boxDistance(
+      point - extent * vec3f(0.04, 0.24, 0.0),
+      extent * vec3f(0.48, 0.24, 0.6),
+    );
+    return min(hull, min(bridge, cargo));
+  }
   let cabin = boxDistance(
     point - extent * vec3f(-0.3, 0.45, 0.0),
     extent * vec3f(0.26, 0.5, 0.5),
   );
-  return min(hullDistance(point, extent, section, section.deck), cabin);
+  return min(hull, cabin);
 }
 
 fn boxSurface(point: vec3f, extent: vec3f) -> Surface {
@@ -86,16 +108,16 @@ fn boxSurface(point: vec3f, extent: vec3f) -> Surface {
   return Surface(nearest, normalize(side * axis));
 }
 
-fn boatSurface(point: vec3f, extent: vec3f) -> Surface {
+fn boatSurface(shape: u32, point: vec3f, extent: vec3f) -> Surface {
   let step = vec2f(1.0, -1.0) * 0.01 * extent.y;
-  let gradient = step.xyy * boatDistance(point + step.xyy, extent) +
-    step.yyx * boatDistance(point + step.yyx, extent) +
-    step.yxy * boatDistance(point + step.yxy, extent) +
-    step.xxx * boatDistance(point + step.xxx, extent);
+  let gradient = step.xyy * boatDistance(shape, point + step.xyy, extent) +
+    step.yyx * boatDistance(shape, point + step.yyx, extent) +
+    step.yxy * boatDistance(shape, point + step.yxy, extent) +
+    step.xxx * boatDistance(shape, point + step.xxx, extent);
   // Dividing by the slope turns the rough distance into a good one near the surface.
   let slope = max(length(gradient) / (4.0 * step.x), 1e-3);
   return Surface(
-    boatDistance(point, extent) / max(slope, 1.0),
+    boatDistance(shape, point, extent) / max(slope, 1.0),
     normalize(gradient + vec3f(0.0, 1e-9, 0.0)),
   );
 }
@@ -115,7 +137,7 @@ fn colliderSurface(collider: Collider, point: vec3f) -> Surface {
   if (collider.shape == SHAPE_BOX) {
     surface = boxSurface(local, collider.extent);
   } else {
-    surface = boatSurface(local, collider.extent);
+    surface = boatSurface(collider.shape, local, collider.extent);
   }
   return Surface(surface.distance, rotate(collider.rotation, surface.normal));
 }

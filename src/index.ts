@@ -5,7 +5,13 @@ export { rotateVector, rotationAround, type Quaternion } from './math/quaternion
 export type { Vec3 } from './math/vec3';
 export type { AppearanceOptions } from './rendering/appearance';
 export type { CameraOptions, OrbitCamera } from './rendering/orbit-camera';
-export type { BoatCollider, BoxCollider, Collider, SphereCollider } from './simulation/collider';
+export type {
+  BoatCollider,
+  BoatModel,
+  BoxCollider,
+  Collider,
+  SphereCollider,
+} from './simulation/collider';
 export type { Quality, TankSize } from './simulation/config';
 export type { Emitter } from './simulation/emitter';
 export type { Box } from './simulation/seeding';

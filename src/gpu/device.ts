@@ -21,3 +21,23 @@ export async function requestDevice(): Promise<GPUDevice> {
     throw new WaterError('unsupported', 'The GPU device could not be created', { cause });
   }
 }
+
+const ERROR_FILTERS = ['validation', 'internal', 'out-of-memory'] as const;
+
+/**
+ * Runs `create`, then waits until the GPU has built everything in it. Rejects if the driver refused
+ * any of it, which WebGPU otherwise only mentions in the console.
+ */
+export async function buildOnGpu<T>(device: GPUDevice, create: () => T): Promise<T> {
+  for (const filter of ERROR_FILTERS) device.pushErrorScope(filter);
+  let result: T;
+  let scopes: Promise<GPUError | null>[];
+  try {
+    result = create();
+  } finally {
+    scopes = ERROR_FILTERS.map(() => device.popErrorScope());
+  }
+  const error = (await Promise.all(scopes)).find((found) => found !== null);
+  if (error) throw new WaterError('gpu-error', error.message);
+  return result;
+}

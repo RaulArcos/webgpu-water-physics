@@ -15,10 +15,9 @@ fn vertexMain(
   @builtin(instance_index) instance: u32,
 ) -> HeightVertex {
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-  let particle = particles[instance];
-  let center = particle.position * frame.cellSize;
+  let center = particles[instance].position * frame.cellSize;
   // Spray would show up as spikes, so only water that belongs to a body counts.
-  let radius = select(0.0, frame.particleRadius, particle.density > 0.6 * PARTICLES_PER_CELL);
+  let radius = select(0.0, frame.particleRadius, particles[instance].density > 0.6 * PARTICLES_PER_CELL);
   let size = frame.tankMax - frame.tankMin;
   let uv = (center.xz + corner * radius) / size.xz;
   // Higher water is nearer, so the depth test keeps the top layer.

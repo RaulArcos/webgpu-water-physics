@@ -53,7 +53,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.particleCount) {
     return;
   }
-  let particle = particles[id.x];
+  let particle = loadParticle(id.x);
   let seconds = params.timeStep * f32(params.substeps);
   let expected = SPAWN_RATE * airTaken(particle) * seconds;
   if (expected <= 0.0) {
@@ -71,11 +71,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let place = random(seed + vec3u(0u, i + 1u, 0u));
     let luck = random(seed + vec3u(0u, i + 1u, 7u)).x;
     let offset = place - 0.5;
-    foam[(first + i) % arrayLength(&foam)] = FoamParticle(
+    storeFoamParticle((first + i) % arrayLength(&foam), FoamParticle(
       clamp(particle.position + offset, vec3f(0.0), vec3f(params.gridSize)),
       mix(LIFETIME.x, LIFETIME.y, luck * luck * luck),
       particle.velocity + particle.affine * offset,
       particle.density / params.restDensity,
-    );
+    ));
   }
 }

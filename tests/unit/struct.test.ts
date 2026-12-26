@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defineStruct, StructArray } from '../../src/gpu/struct';
+import { defineStruct, loadFunction, storeFunction, StructArray } from '../../src/gpu/struct';
 
 describe('defineStruct', () => {
   it('follows the WGSL alignment rules', () => {
@@ -45,5 +45,18 @@ describe('StructArray', () => {
 
   it('rejects an index outside the array', () => {
     expect(() => new StructArray(layout, 2).set(2, { id: 1 })).toThrow(RangeError);
+  });
+});
+
+describe('loadFunction and storeFunction', () => {
+  const layout = defineStruct('Thing', { position: 'vec3f', size: 'f32' });
+
+  it('copy every member on its own', () => {
+    const load = loadFunction(layout, 'things');
+    const store = storeFunction(layout, 'things');
+    for (const field of ['position', 'size']) {
+      expect(load).toContain(`item.${field} = things[index].${field};`);
+      expect(store).toContain(`things[index].${field} = item.${field};`);
+    }
   });
 });

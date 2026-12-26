@@ -17,15 +17,28 @@ const BALLAST_AFT = 0.21;
 
 // Weight low in the keel turns a tilted boat upright again.
 fn ballastTorque(collider: Collider) -> vec3f {
-  if (collider.shape != SHAPE_BOAT) {
+  if (!isBoat(collider.shape)) {
     return vec3f(0.0);
   }
   let keel = rotate(collider.rotation, collider.extent * -vec3f(BALLAST_AFT, BALLAST_DEPTH, 0.0));
   return cross(keel, params.gravity / collider.inverseMass);
 }
 
-fn takeReaction(value: ptr<storage, atomic<i32>, read_write>) -> f32 {
-  return f32(atomicExchange(value, 0)) / REACTION_SCALE;
+// Reading also empties them for the next substep.
+fn takeForce(index: u32) -> vec3f {
+  return vec3f(vec3i(
+    atomicExchange(&reactions[index].force[0], 0),
+    atomicExchange(&reactions[index].force[1], 0),
+    atomicExchange(&reactions[index].force[2], 0),
+  )) / REACTION_SCALE;
+}
+
+fn takeTorque(index: u32) -> vec3f {
+  return vec3f(vec3i(
+    atomicExchange(&reactions[index].torque[0], 0),
+    atomicExchange(&reactions[index].torque[1], 0),
+    atomicExchange(&reactions[index].torque[2], 0),
+  )) / REACTION_SCALE;
 }
 
 // Half the size of the axis-aligned box around the rotated solid.
@@ -49,21 +62,12 @@ fn turn(rotation: vec4f, spin: vec3f) -> vec4f {
 @compute @workgroup_size(MAX_COLLIDERS)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let index = id.x;
-  var collider = colliders[index];
+  var collider = loadCollider(index);
   if (collider.shape == SHAPE_NONE || collider.inverseMass == 0.0) {
     return;
   }
-  let reaction = &reactions[index];
-  let force = vec3f(
-    takeReaction(&(*reaction).force[0]),
-    takeReaction(&(*reaction).force[1]),
-    takeReaction(&(*reaction).force[2]),
-  );
-  let torque = collider.radius * vec3f(
-    takeReaction(&(*reaction).torque[0]),
-    takeReaction(&(*reaction).torque[1]),
-    takeReaction(&(*reaction).torque[2]),
-  );
+  let force = takeForce(index);
+  let torque = collider.radius * takeTorque(index);
 
   collider.velocity += (force + collider.push) * collider.inverseMass + params.gravity;
   let localTorque = unrotate(
@@ -85,5 +89,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   collider.velocity = select(collider.velocity, -BOUNCE * collider.velocity, hit & !inwards);
   collider.center = inside;
 
-  colliders[index] = collider;
+  storeCollider(index, collider);
 }

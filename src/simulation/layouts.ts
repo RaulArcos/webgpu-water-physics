@@ -1,4 +1,4 @@
-import { defineStruct } from '../gpu/struct';
+import { defineStruct, loadFunction, storeFunction } from '../gpu/struct';
 
 /**
  * Inside the solver, lengths are measured in grid cells and time in substeps. That makes the cell
@@ -77,3 +77,17 @@ export const ColliderLayout = defineStruct('Collider', {
 });
 
 export const MAX_COLLIDERS = 16;
+
+/**
+ * WGSL for each struct and the functions that copy one from or to a storage array, which has to be
+ * called `particles`, `foam` or `colliders`. `store...` needs that array to be writable.
+ */
+export const particleWgsl = ParticleLayout.wgsl + loadFunction(ParticleLayout, 'particles');
+export const storeParticleWgsl = storeFunction(ParticleLayout, 'particles');
+export const foamWgsl = FoamLayout.wgsl + loadFunction(FoamLayout, 'foam');
+export const storeFoamWgsl = storeFunction(FoamLayout, 'foam');
+export const colliderStructWgsl =
+  ColliderLayout.wgsl +
+  loadFunction(ColliderLayout, 'colliders') +
+  `const MAX_COLLIDERS = ${MAX_COLLIDERS};\n`;
+export const storeColliderWgsl = storeFunction(ColliderLayout, 'colliders');

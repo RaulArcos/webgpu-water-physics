@@ -19,7 +19,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= arrayLength(&foam)) {
     return;
   }
-  var bubble = foam[id.x];
+  var bubble = loadFoamParticle(id.x);
   if (bubble.life <= 0.0) {
     return;
   }
@@ -54,7 +54,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (colliders[i].shape == SHAPE_NONE) {
       continue;
     }
-    let surface = colliderSurface(colliders[i], bubble.position);
+    let surface = colliderSurface(loadCollider(i), bubble.position);
     if (surface.distance < 0.0) {
       bubble.position -= surface.normal * surface.distance;
       // Spray that lands on something dry is gone.
@@ -74,5 +74,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let submerged = smoothstep(0.7, 0.95, wetness);
   bubble.wetness = wetness;
   bubble.life -= params.timeStep * steps * (1.0 - 0.8 * submerged);
-  foam[id.x] = bubble;
+  storeFoamParticle(id.x, bubble);
 }

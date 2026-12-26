@@ -1,4 +1,4 @@
-import { ColliderLayout, FoamLayout, MAX_COLLIDERS, ParticleLayout } from './layouts';
+import { colliderStructWgsl, FoamLayout, foamWgsl, particleWgsl, storeFoamWgsl } from './layouts';
 import colliderWgsl from './shaders/collider.wgsl?raw';
 import kernelWgsl from './shaders/kernel.wgsl?raw';
 import moveFoamWgsl from './shaders/move-foam.wgsl?raw';
@@ -46,20 +46,13 @@ export class Foam {
     this.#spawn = createStage(
       device,
       'spawn foam',
-      [ParticleLayout.wgsl, FoamLayout.wgsl, spawnFoamWgsl],
+      [particleWgsl, foamWgsl, storeFoamWgsl, spawnFoamWgsl],
       [sources.params, sources.particles, this.buffer, this.#cursor],
     );
     this.#move = createStage(
       device,
       'move foam',
-      [
-        ColliderLayout.wgsl,
-        `const MAX_COLLIDERS = ${MAX_COLLIDERS};\n`,
-        colliderWgsl,
-        FoamLayout.wgsl,
-        kernelWgsl,
-        moveFoamWgsl,
-      ],
+      [colliderStructWgsl, colliderWgsl, foamWgsl, storeFoamWgsl, kernelWgsl, moveFoamWgsl],
       [sources.params, this.buffer, sources.grid, sources.colliders],
     );
   }

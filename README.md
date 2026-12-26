@@ -9,7 +9,7 @@ Particle-based water for the browser. MLS-MPM on WebGPU compute shaders, written
 
 These are the `boat` and `stream` demos at their default particle counts, about 200,000, rendered at full speed. A slower GPU shows them in slow motion.
 
-No runtime dependencies, about 32 kB gzipped.
+No runtime dependencies, about 34 kB gzipped.
 
 ## Use it
 
@@ -81,6 +81,7 @@ Give a collider a `density` in kg/m³ and the water carries it. Below 1000 it fl
 ```ts
 water.colliders.push({
   shape: 'boat', // or 'box', 'sphere'
+  model: 'workboat', // or 'dinghy', 'freighter'
   position: [0, 0.6, 0],
   size: [0.8, 0.35, 0.35],
   density: 420,
@@ -126,6 +127,8 @@ On a Radeon 780M, an integrated laptop GPU:
 If a GPU cannot keep up, the water moves in slow motion instead of freezing the page. On phones, start with `quality: 'low'` or about 60,000 particles, `pixelRatio: 1.25` and `realTimeFps: 28`. The last one lets the water keep its real speed at 30 fps. On laptops with two GPUs, the browser decides which one runs the page. In Windows you can change that under Settings > System > Display > Graphics.
 
 Needs a browser with WebGPU, on HTTPS or localhost.
+
+If the water is missing or does not move on some device, open the `gpu-check` demo there. It tests the solver step by step and prints a report to paste into an issue.
 
 ## Work on it
 

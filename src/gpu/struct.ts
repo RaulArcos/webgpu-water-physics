@@ -20,6 +20,7 @@ type FieldType = keyof typeof TYPES;
 type Fields = Readonly<Record<string, FieldType>>;
 
 export interface StructLayout<F extends Fields = Fields> {
+  readonly name: string;
   readonly fields: F;
   readonly offsets: Readonly<Record<keyof F, number>>;
   /** Size in bytes, including trailing padding. Also the stride inside an array. */
@@ -47,11 +48,30 @@ export function defineStruct<const F extends Fields>(name: string, fields: F): S
   }
 
   return {
+    name,
     fields,
     offsets: offsets as Record<keyof F, number>,
     size: alignUp(cursor, structAlign),
     wgsl: `struct ${name} {\n${members.join('\n')}\n}\n`,
   };
+}
+
+/**
+ * WGSL for `load<Name>(index)`, which reads one struct from the storage array called `array`.
+ *
+ * It copies member by member, because the drivers of Qualcomm Adreno GPUs, found in most Android
+ * phones, get some copies of whole structs in storage buffers wrong or fail to build the shader.
+ * Never write `array[index]` for a whole struct.
+ */
+export function loadFunction({ name, fields }: StructLayout, array: string): string {
+  const lines = Object.keys(fields).map((field) => `  item.${field} = ${array}[index].${field};\n`);
+  return `fn load${name}(index: u32) -> ${name} {\n  var item: ${name};\n${lines.join('')}  return item;\n}\n`;
+}
+
+/** WGSL for `store<Name>(index, item)`, the counterpart of `loadFunction`. */
+export function storeFunction({ name, fields }: StructLayout, array: string): string {
+  const lines = Object.keys(fields).map((field) => `  ${array}[index].${field} = item.${field};\n`);
+  return `fn store${name}(index: u32, item: ${name}) {\n${lines.join('')}}\n`;
 }
 
 /** CPU-side storage for one or more structs, ready to upload with `writeBuffer`. */

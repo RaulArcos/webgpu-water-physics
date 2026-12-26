@@ -12,7 +12,7 @@ fn openShare(position: vec3f) -> f32 {
   var share = 1.0;
   for (var i = 0u; i < MAX_COLLIDERS; i++) {
     if (colliders[i].shape != SHAPE_NONE) {
-      share *= 0.5 + 0.5 * tanh(1.2 * colliderSurface(colliders[i], position).distance);
+      share *= 0.5 + 0.5 * tanh(1.2 * colliderSurface(loadCollider(i), position).distance);
     }
   }
   return max(share, 0.3);
@@ -59,7 +59,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     if (colliders[i].shape == SHAPE_NONE) {
       continue;
     }
-    let surface = colliderSurface(colliders[i], position);
+    let surface = colliderSurface(loadCollider(i), position);
     position -= surface.normal * min(surface.distance, 0.0);
   }
   if (params.isLooped == 1) {
@@ -68,5 +68,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
   position = clamp(position, vec3f(WALL_MARGIN), vec3f(params.gridSize) - WALL_MARGIN);
 
-  particles[id.x] = Particle(position, density, velocity, affine);
+  storeParticle(id.x, Particle(position, density, velocity, affine));
 }

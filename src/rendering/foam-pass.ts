@@ -1,5 +1,5 @@
 import type { FluidSimulation } from '../simulation/fluid-simulation';
-import { FoamLayout } from '../simulation/layouts';
+import { foamWgsl as foamStructWgsl } from '../simulation/layouts';
 import { createFoamLace } from './foam-lace';
 import { FrameLayout } from './layouts';
 import { bindResources, createPassPipeline, drawPass } from './pipelines';
@@ -35,7 +35,7 @@ export class FoamPass {
     const add: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one' };
     this.#pipeline = createPassPipeline(device, {
       label: 'foam',
-      code: [FrameLayout.wgsl, FoamLayout.wgsl, cameraRayWgsl, foamWgsl],
+      code: [FrameLayout.wgsl, foamStructWgsl, cameraRayWgsl, foamWgsl],
       geometry: 'quads',
       target: { format: FOAM_FORMAT, blend: { color: add, alpha: add } },
       constants: { downscale: FOAM_DOWNSCALE },

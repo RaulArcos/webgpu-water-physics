@@ -22,6 +22,8 @@ The public API uses metres and seconds. The solver uses cells and substeps, so t
 
 Structs used by both TypeScript and WGSL are defined once, with `defineStruct` in the `layouts.ts` files. It computes the byte offsets and generates the WGSL. Never write one of these structs by hand in a shader.
 
+Shaders copy them from and to storage buffers with the generated `load...` and `store...` functions, never as a whole with `particles[i]`. Drivers of Adreno GPUs, found in most Android phones, get some whole copies wrong or refuse the shader.
+
 ## One substep
 
 1. **`particles-to-grid.wgsl`**: each particle adds mass, momentum and pressure forces to the 27 nodes around it. WGSL has no float atomics, so sums are in fixed point.
@@ -47,7 +49,7 @@ They are stored in a ring of at most 262,144, where new ones replace the oldest.
 - **A stream is a tank without ends.** With the `stream` option, nodes past one end of the tank are the ones at the other end, and particles come back around. Water is only driven near that seam (`drive` in `update-grid.wgsl`), which also calms the wake before it reaches the front again. Everywhere else the flow is left to the solver. Solids do not loop, so keep them away from the ends.
 - **Bulk viscosity.** Water here is slightly compressible, so a pool would ring like a spring. This damps only compression and leaves waves alone.
 - **Floating solids live on the GPU.** Whatever momentum a solid takes from the water in `update-grid.wgsl` is handed to it as force and torque. Buoyancy is not a formula, it follows from the water pressure. `ColliderSet` uploads user changes and reads poses back a few frames later.
-- **Boats have two shapes.** The water feels a simple hull and cabin (`boatDistance` in `collider.wgsl`). The renderer draws a detailed one with the same outline (`boat.wgsl`), because a mast is thinner than a grid cell. The boat carries its weight low and towards the stern, where the hull is fullest, so it floats level and rights itself.
+- **Boats have two shapes.** The water feels a simple hull and what stands on it (`boatDistance` in `collider.wgsl`). The renderer draws a detailed one with the same outline (`boat.wgsl`), because a mast is thinner than a grid cell. Every model shares one hull outline and carries its weight low and towards the stern, where the hull is fullest, so it floats level and rights itself.
 - **Density next to solids is corrected.** Without it, water packs too tightly against a hull and lifts it too little. The tests compare floating depth with Archimedes.
 - **At most one 60 Hz frame of work per frame,** unless `realTimeFps` says otherwise. A slightly slow GPU would otherwise ask itself for more and more substeps.
 - **Speed of sound.** Real water would need far smaller timesteps. We use a much slower one, which lets a deep pool compress by a few percent.

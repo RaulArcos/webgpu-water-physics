@@ -23,10 +23,9 @@ fn vertexMain(
   @builtin(instance_index) instance: u32,
 ) -> QuadVertex {
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-  let particle = particles[instance];
-  let world = particle.position * frame.cellSize + frame.tankMin;
+  let world = particles[instance].position * frame.cellSize + frame.tankMin;
   let center = (frame.view * vec4f(world, 1.0)).xyz;
-  let crowding = smoothstep(0.3, 0.8, particle.density / PARTICLES_PER_CELL);
+  let crowding = smoothstep(0.3, 0.8, particles[instance].density / PARTICLES_PER_CELL);
   let radius = radiusScale * frame.particleRadius * mix(DROPLET_SCALE, 1.0, crowding);
   let clip = frame.projection * vec4f(center + vec3f(corner * radius, 0.0), 1.0);
   return QuadVertex(clip, corner, center, radius);
