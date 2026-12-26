@@ -1,0 +1,62 @@
+{
+  "name": "webgpu-water-physics",
+  "version": "0.1.0",
+  "description": "Particle-based water for the browser. MLS-MPM on WebGPU compute shaders, written in TypeScript.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RaulArcos/webgpu-water-physics.git"
+  },
+  "keywords": [
+    "webgpu",
+    "wgsl",
+    "fluid-simulation",
+    "mls-mpm",
+    "water",
+    "physics"
+  ],
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "./dist/element.js"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./element": {
+      "types": "./dist/element.d.ts",
+      "import": "./dist/element.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite --config vite.demos.config.ts",
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "build:demos": "vite build --config vite.demos.config.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:gpu": "vitest run tests/gpu"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@webgpu/types": "^0.1.74",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0",
+    "typescript-eslint": "^8.77.0",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "webgpu": "^0.6.2"
+  }
+}

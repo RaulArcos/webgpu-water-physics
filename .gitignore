@@ -1,0 +1,5 @@
+node_modules/
+dist/
+dist-demos/
+.claude/settings.local.json
+*.log

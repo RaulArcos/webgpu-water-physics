@@ -1,0 +1,233 @@
+import { StructArray } from '../gpu/struct';
+import { angularVelocity, NO_ROTATION, type Quaternion } from '../math/quaternion';
+import { length, scale, subtract, type Vec3 } from '../math/vec3';
+import { colliderExtent, massProperties, SHAPE_IDS, type Collider } from './collider';
+import { PARTICLES_PER_CELL, type SimulationConfig } from './config';
+import { ColliderLayout, MAX_COLLIDERS } from './layouts';
+
+const WATER_DENSITY = 1000;
+const NONE: Vec3 = [0, 0, 0];
+
+interface Slot {
+  readonly collider: Collider;
+  /** Pose the GPU has. A different one on the collider means the user moved it. */
+  position: Vec3;
+  rotation: Quaternion;
+  readonly startPosition: Vec3;
+  readonly startRotation: Quaternion;
+  force: Vec3;
+  torque: Vec3;
+  /** Whether the GPU still needs a zero velocity for a solid that stopped moving. */
+  moving: boolean;
+}
+
+/**
+ * Keeps the GPU's copy of the colliders in step with the user's objects.
+ *
+ * Each collider gets a slot for as long as it is in the list. Fixed colliders are uploaded when
+ * they move. Floating ones are moved by the GPU, and their pose is read back into the object.
+ */
+export class ColliderSet {
+  readonly buffer: GPUBuffer;
+  readonly #device: GPUDevice;
+  readonly #config: SimulationConfig;
+  readonly #readback: GPUBuffer;
+  readonly #slots: (Slot | null)[] = Array.from({ length: MAX_COLLIDERS }, () => null);
+  #reading = false;
+  /** Goes up whenever a pose is set from here, so older readbacks can be ignored. */
+  #revision = 0;
+
+  constructor(device: GPUDevice, config: SimulationConfig) {
+    this.#device = device;
+    this.#config = config;
+    const size = ColliderLayout.size * MAX_COLLIDERS;
+    const { STORAGE, COPY_DST, COPY_SRC, MAP_READ } = GPUBufferUsage;
+    this.buffer = device.createBuffer({
+      label: 'colliders',
+      size,
+      usage: STORAGE | COPY_DST | COPY_SRC,
+    });
+    this.#readback = device.createBuffer({
+      label: 'collider readback',
+      size,
+      usage: MAP_READ | COPY_DST,
+    });
+  }
+
+  /** The collider in each slot, in the order the shaders see them. */
+  get slots(): readonly (Collider | null)[] {
+    return this.#slots.map((slot) => slot?.collider ?? null);
+  }
+
+  /** Call once per frame. `elapsed` is used to work out how fast each fixed collider moves. */
+  update(colliders: readonly Collider[], elapsed: number): void {
+    const wanted = new Set(colliders);
+    this.#slots.forEach((slot, index) => {
+      if (slot && !wanted.has(slot.collider)) {
+        this.#slots[index] = null;
+        this.#device.queue.writeBuffer(this.buffer, index * ColliderLayout.size, EMPTY_SLOT);
+      }
+    });
+
+    const present = new Set(this.#slots.map((slot) => slot?.collider));
+    for (const collider of wanted) {
+      if (present.has(collider)) continue;
+      const index = this.#slots.indexOf(null);
+      if (index === -1) break;
+      const { position, rotation = NO_ROTATION } = collider;
+      this.#slots[index] = {
+        collider,
+        position,
+        rotation,
+        startPosition: position,
+        startRotation: rotation,
+        force: collider.force ?? NONE,
+        torque: collider.torque ?? NONE,
+        moving: false,
+      };
+      this.#upload(index, [0, 0, 0], [0, 0, 0]);
+    }
+
+    this.#slots.forEach((slot, index) => {
+      if (!slot) return;
+      this.#follow(slot, index, elapsed);
+      this.#updateForces(slot, index);
+    });
+  }
+
+  /** Puts floating colliders back where they started. */
+  reset(): void {
+    this.#slots.forEach((slot, index) => {
+      if (slot?.collider.density === undefined) return;
+      slot.collider.position = slot.position = slot.startPosition;
+      slot.collider.rotation = slot.rotation = slot.startRotation;
+      this.#upload(index, [0, 0, 0], [0, 0, 0]);
+    });
+  }
+
+  /** Records a copy of the colliders. Call `finishRead` after submitting. */
+  recordRead(encoder: GPUCommandEncoder): void {
+    if (!this.#reading) encoder.copyBufferToBuffer(this.buffer, 0, this.#readback, 0);
+  }
+
+  finishRead(): void {
+    if (this.#reading || !this.#slots.some((slot) => slot?.collider.density !== undefined)) return;
+    this.#reading = true;
+    const revision = this.#revision;
+    this.#readback.mapAsync(GPUMapMode.READ).then(
+      () => {
+        const data = new Float32Array(this.#readback.getMappedRange().slice(0));
+        this.#readback.unmap();
+        this.#reading = false;
+        if (revision === this.#revision) this.#applyPoses(data);
+      },
+      // Mapping only fails when the buffer or device is destroyed, and then nobody needs the data.
+      () => undefined,
+    );
+  }
+
+  destroy(): void {
+    this.buffer.destroy();
+    this.#readback.destroy();
+  }
+
+  #follow(slot: Slot, index: number, elapsed: number): void {
+    const { position, rotation = NO_ROTATION, density } = slot.collider;
+    const moved = position !== slot.position || rotation !== slot.rotation;
+    if (!moved && !slot.moving) return;
+
+    const isFixed = density === undefined && moved && elapsed > 0;
+    const velocity = isFixed
+      ? scale(subtract(position, slot.position), 1 / elapsed)
+      : ([0, 0, 0] as const);
+    const spin = isFixed ? angularVelocity(slot.rotation, rotation, elapsed) : ([0, 0, 0] as const);
+    slot.position = position;
+    slot.rotation = rotation;
+    slot.moving = isFixed;
+    this.#upload(index, velocity, spin);
+  }
+
+  /** Written on its own, so the pose that the GPU worked out is left alone. */
+  #updateForces(slot: Slot, index: number): void {
+    const { force = NONE, torque = NONE } = slot.collider;
+    if (force === slot.force && torque === slot.torque) return;
+    slot.force = force;
+    slot.torque = torque;
+
+    const { offsets, size } = ColliderLayout;
+    const data = new StructArray(ColliderLayout);
+    data.set(0, this.#solverForces(slot));
+    this.#device.queue.writeBuffer(
+      this.buffer,
+      index * size + offsets.push,
+      data.data,
+      offsets.push,
+      size - offsets.push,
+    );
+  }
+
+  #solverForces({ force, torque }: Slot): { push: Vec3; twist: Vec3 } {
+    const { cellSize, timeStep } = this.#config;
+    const toPush = timeStep ** 2 / (this.#particleMass() * cellSize);
+    return { push: scale(force, toPush), twist: scale(torque, toPush / cellSize) };
+  }
+
+  /** The solver measures mass in particles. In kg. */
+  #particleMass(): number {
+    return (WATER_DENSITY * this.#config.cellSize ** 3) / PARTICLES_PER_CELL;
+  }
+
+  #upload(index: number, velocity: Vec3, spin: Vec3): void {
+    const slot = this.#slots[index];
+    if (!slot) return;
+    this.#revision++;
+
+    const { collider, position, rotation } = slot;
+    const { cellSize, timeStep, tankOrigin } = this.#config;
+    const extent = scale(colliderExtent(collider), 1 / cellSize);
+    const body = massProperties(collider);
+    const particleMass = this.#particleMass();
+    const inverse = (moment: number) => (particleMass * cellSize ** 2) / moment;
+
+    const data = new StructArray(ColliderLayout);
+    data.set(0, {
+      center: scale(subtract(position, tankOrigin), 1 / cellSize),
+      shape: SHAPE_IDS[collider.shape],
+      extent,
+      radius: length(extent),
+      velocity: scale(velocity, timeStep / cellSize),
+      inverseMass: body ? particleMass / body.mass : 0,
+      angularVelocity: scale(spin, timeStep),
+      rotation,
+      inverseInertia: body ? body.inertia.map(inverse) : NONE,
+      ...this.#solverForces(slot),
+    });
+    this.#device.queue.writeBuffer(this.buffer, index * ColliderLayout.size, data.data);
+  }
+
+  #applyPoses(data: Float32Array): void {
+    const { cellSize, tankOrigin } = this.#config;
+    const { offsets, size } = ColliderLayout;
+    this.#slots.forEach((slot, index) => {
+      if (slot?.collider.density === undefined) return;
+      // The user moved it while the read was on its way. The next update uploads that.
+      if (slot.collider.position !== slot.position) return;
+      const start = (index * size) / 4;
+      const at = (offset: number) => data[start + offset / 4]!;
+      const { center, rotation } = offsets;
+      slot.collider.position = slot.position = [
+        at(center) * cellSize + tankOrigin[0],
+        at(center + 4) * cellSize + tankOrigin[1],
+        at(center + 8) * cellSize + tankOrigin[2],
+      ];
+      slot.collider.rotation = slot.rotation = [
+        at(rotation),
+        at(rotation + 4),
+        at(rotation + 8),
+        at(rotation + 12),
+      ];
+    });
+  }
+}
+
+const EMPTY_SLOT = new ArrayBuffer(ColliderLayout.size);

@@ -1,0 +1,17 @@
+.helm {
+  display: grid;
+  grid-template-areas: '. forward .' 'left back right';
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.helm button {
+  height: 44px;
+  font-size: 1.125rem;
+  touch-action: none;
+  user-select: none;
+}
+
+.helm button:active {
+  background: var(--line);
+}

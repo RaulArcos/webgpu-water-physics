@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Inside a page</title>
+    <link rel="stylesheet" href="../shared/demo.css" />
+    <style>
+      webgpu-water {
+        aspect-ratio: 2 / 1;
+        margin: 8px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="article">
+      <nav><a href="../">All demos</a></nav>
+      <h1>Water inside a page</h1>
+      <p>
+        The tank below is one HTML tag. Its background is transparent, so the page shows through.
+        Drag across the water to push it.
+      </p>
+      <webgpu-water tank-width="3" tank-height="0.8" tank-depth="0.8" fill="0.45">
+        <p>Your browser does not support WebGPU, so the water is not shown.</p>
+      </webgpu-water>
+      <pre><code>&lt;script type="module"&gt;
+  import 'webgpu-water-physics/element';
+&lt;/script&gt;
+
+&lt;webgpu-water tank-width="3" tank-height="0.8" tank-depth="0.8" fill="0.45"&gt;
+  &lt;p&gt;Shown when WebGPU is not available.&lt;/p&gt;
+&lt;/webgpu-water&gt;</code></pre>
+      <p>The simulation pauses by itself when you scroll it out of view.</p>
+    </main>
+    <script type="module">
+      import 'webgpu-water-physics/element';
+    </script>
+  </body>
+</html>

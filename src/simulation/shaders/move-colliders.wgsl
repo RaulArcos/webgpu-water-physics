@@ -1,0 +1,89 @@
+// Step 3 of 4: floating solids react to the water, fall, turn and bounce off the tank.
+
+@group(0) @binding(0) var<uniform> params: SimulationParams;
+@group(0) @binding(1) var<storage, read_write> colliders: array<Collider, MAX_COLLIDERS>;
+@group(0) @binding(2) var<storage, read_write> reactions: array<Reaction, MAX_COLLIDERS>;
+
+const BOUNCE = 0.2;
+// Share of the spin kept per substep. Removes the last bit of jitter at rest.
+const SPIN_KEPT = 0.9995;
+
+// How far below its middle a boat keeps its weight, relative to half its height.
+const BALLAST_DEPTH = 0.7;
+
+// How far behind its middle, relative to half its length. The hull is fuller at the stern, so its
+// lift acts there too. Weight in the middle would push the bow down.
+const BALLAST_AFT = 0.21;
+
+// Weight low in the keel turns a tilted boat upright again.
+fn ballastTorque(collider: Collider) -> vec3f {
+  if (collider.shape != SHAPE_BOAT) {
+    return vec3f(0.0);
+  }
+  let keel = rotate(collider.rotation, collider.extent * -vec3f(BALLAST_AFT, BALLAST_DEPTH, 0.0));
+  return cross(keel, params.gravity / collider.inverseMass);
+}
+
+fn takeReaction(value: ptr<storage, atomic<i32>, read_write>) -> f32 {
+  return f32(atomicExchange(value, 0)) / REACTION_SCALE;
+}
+
+// Half the size of the axis-aligned box around the rotated solid.
+fn reach(collider: Collider) -> vec3f {
+  if (collider.shape == SHAPE_SPHERE) {
+    return collider.extent;
+  }
+  return abs(rotate(collider.rotation, vec3f(collider.extent.x, 0.0, 0.0))) +
+    abs(rotate(collider.rotation, vec3f(0.0, collider.extent.y, 0.0))) +
+    abs(rotate(collider.rotation, vec3f(0.0, 0.0, collider.extent.z)));
+}
+
+fn turn(rotation: vec4f, spin: vec3f) -> vec4f {
+  let change = vec4f(
+    rotation.w * spin + cross(spin, rotation.xyz),
+    -dot(spin, rotation.xyz),
+  );
+  return normalize(rotation + 0.5 * change);
+}
+
+@compute @workgroup_size(MAX_COLLIDERS)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let index = id.x;
+  var collider = colliders[index];
+  if (collider.shape == SHAPE_NONE || collider.inverseMass == 0.0) {
+    return;
+  }
+  let reaction = &reactions[index];
+  let force = vec3f(
+    takeReaction(&(*reaction).force[0]),
+    takeReaction(&(*reaction).force[1]),
+    takeReaction(&(*reaction).force[2]),
+  );
+  let torque = collider.radius * vec3f(
+    takeReaction(&(*reaction).torque[0]),
+    takeReaction(&(*reaction).torque[1]),
+    takeReaction(&(*reaction).torque[2]),
+  );
+
+  collider.velocity += (force + collider.push) * collider.inverseMass + params.gravity;
+  let localTorque = unrotate(
+    collider.rotation,
+    torque + collider.twist + ballastTorque(collider),
+  );
+  collider.angularVelocity += rotate(collider.rotation, localTorque * collider.inverseInertia);
+  collider.angularVelocity *= SPIN_KEPT;
+  collider.velocity = clamp(collider.velocity, vec3f(-0.5), vec3f(0.5));
+
+  collider.center += collider.velocity;
+  collider.rotation = turn(collider.rotation, collider.angularVelocity);
+
+  let size = vec3f(params.gridSize);
+  let margin = min(reach(collider), 0.5 * size);
+  let inside = clamp(collider.center, margin, size - margin);
+  let hit = inside != collider.center;
+  let inwards = (inside - collider.center) * collider.velocity > vec3f(0.0);
+  collider.velocity = select(collider.velocity, -BOUNCE * collider.velocity, hit & !inwards);
+  collider.center = inside;
+
+  colliders[index] = collider;
+}

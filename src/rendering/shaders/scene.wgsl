@@ -1,0 +1,195 @@
+// The solid world around the water, traced analytically. Because it is a function of a ray and not
+// an image, refracted rays see the correct part of the floor and of submerged objects.
+
+const SUN_DIRECTION = vec3f(0.42, 0.82, 0.38);
+const SUN_COLOR = vec3f(1.0, 0.97, 0.92);
+const NO_HIT = 1e9;
+
+struct SceneHit {
+  distance: f32,
+  // Premultiplied. Transparent where the ray leaves the scene.
+  color: vec4f,
+}
+
+struct BoxHit {
+  near: f32,
+  far: f32,
+  normal: vec3f,
+}
+
+fn intersectBox(origin: vec3f, direction: vec3f, low: vec3f, high: vec3f) -> BoxHit {
+  let a = (low - origin) / direction;
+  let b = (high - origin) / direction;
+  let entry = min(a, b);
+  let exit = max(a, b);
+  let near = max(entry.x, max(entry.y, entry.z));
+  let far = min(exit.x, min(exit.y, exit.z));
+  return BoxHit(near, far, -sign(direction) * vec3f(entry >= vec3f(near)));
+}
+
+// The solver's copy of a collider, converted from cells to world space.
+fn worldCollider(index: u32) -> Collider {
+  var collider = colliders[index];
+  collider.center = collider.center * frame.cellSize + frame.tankMin;
+  collider.extent *= frame.cellSize;
+  collider.radius *= frame.cellSize;
+  if (collider.shape == SHAPE_BOAT) {
+    // Make room for the mast.
+    collider.radius = length(collider.extent * vec3f(1.0, BOAT_TOP, 1.0));
+  }
+  return collider;
+}
+
+// Distance to a collider's surface, or NO_HIT.
+fn intersectCollider(collider: Collider, origin: vec3f, direction: vec3f) -> f32 {
+  let offset = origin - collider.center;
+  let b = dot(offset, direction);
+  let discriminant = b * b - dot(offset, offset) + collider.radius * collider.radius;
+  if (collider.shape == SHAPE_NONE || discriminant <= 0.0) {
+    return NO_HIT;
+  }
+  if (collider.shape == SHAPE_SPHERE) {
+    let c = dot(offset, offset) - collider.extent.x * collider.extent.x;
+    let distance = -b - sqrt(max(b * b - c, 0.0));
+    return select(NO_HIT, distance, b * b > c && distance > 0.0);
+  }
+
+  let localOrigin = unrotate(collider.rotation, offset);
+  let localDirection = unrotate(collider.rotation, direction);
+  var top = collider.extent;
+  if (collider.shape == SHAPE_BOAT) {
+    top.y *= BOAT_TOP;
+  }
+  let hit = intersectBox(localOrigin, localDirection, -collider.extent, top);
+  if (hit.near >= hit.far || hit.far <= 0.0) {
+    return NO_HIT;
+  }
+  if (collider.shape == SHAPE_BOX) {
+    return select(NO_HIT, hit.near, hit.near > 0.0);
+  }
+  return marchBoat(localOrigin, localDirection, collider.extent, max(hit.near, 0.0), hit.far);
+}
+
+fn colliderNormal(collider: Collider, point: vec3f) -> vec3f {
+  if (collider.shape != SHAPE_BOAT) {
+    return colliderSurface(collider, point).normal;
+  }
+  let local = unrotate(collider.rotation, point - collider.center);
+  return rotate(collider.rotation, boatNormal(local, collider.extent));
+}
+
+fn colliderMaterial(index: u32, collider: Collider, point: vec3f) -> Material {
+  let color = colliderColors[index].rgb;
+  if (collider.shape != SHAPE_BOAT) {
+    return Material(color, 0.0);
+  }
+  let local = unrotate(collider.rotation, point - collider.center);
+  return boatMaterial(local, collider.extent, color);
+}
+
+fn shadeCollider(material: Material, point: vec3f, normal: vec3f, direction: vec3f) -> vec4f {
+  let diffuse = shadeSolid(material.albedo, point, normal, SUN_COLOR);
+  if (material.gloss == 0.0) {
+    return diffuse;
+  }
+  let facing = clamp(dot(normal, -direction), 0.0, 1.0);
+  let mirror = material.gloss + (1.0 - material.gloss) * 0.6 * pow(1.0 - facing, 5.0);
+  return mix(diffuse, vec4f(environment(reflect(direction, normal)), 1.0), mirror);
+}
+
+fn sunlight(point: vec3f, normal: vec3f) -> f32 {
+  let sun = normalize(SUN_DIRECTION);
+  let origin = point + normal * frame.cellSize * 0.05;
+  for (var i = 0u; i < MAX_COLLIDERS; i++) {
+    if (intersectCollider(worldCollider(i), origin, sun) < NO_HIT) {
+      return 0.0;
+    }
+  }
+  return max(dot(normal, sun), 0.0);
+}
+
+fn shadeSolid(albedo: vec3f, point: vec3f, normal: vec3f, sunColor: vec3f) -> vec4f {
+  let ambient = mix(0.28, 0.5, normal.y * 0.5 + 0.5);
+  return vec4f(albedo * (ambient + 0.65 * sunlight(point, normal) * sunColor), 1.0);
+}
+
+// Sunlight that reaches the tank floor after the water has focused and tinted it.
+fn sunThroughWater(point: vec3f) -> vec3f {
+  let size = frame.tankMax.xz - frame.tankMin.xz;
+  let above = textureSampleLevel(caustics, linearSampler, (point.xz - frame.tankMin.xz) / size, 0.0);
+  // The sun is not overhead: step back along the refracted ray to where this light came in.
+  let ray = refract(-normalize(SUN_DIRECTION), vec3f(0.0, 1.0, 0.0), 1.0 / 1.333);
+  let entry = point.xz - ray.xz / -ray.y * above.g;
+  let light = textureSampleLevel(caustics, linearSampler, (entry - frame.tankMin.xz) / size, 0.0);
+  return SUN_COLOR * light.r * exp(-frame.absorption * light.g);
+}
+
+// Darkens the joints between tiles, fading them out before they get thinner than a pixel.
+fn tileShade(point: vec2f, rayLength: f32) -> f32 {
+  let pixel = rayLength * 2.0 * length(frame.cameraUp) / (frame.resolution.y * frame.tileSize);
+  let toJoint = 0.5 - abs(fract(point / frame.tileSize) - 0.5);
+  let joint = smoothstep(vec2f(0.02), vec2f(0.03 + pixel), toJoint);
+  return mix(0.72, 1.0, joint.x * joint.y);
+}
+
+// `travelled` is how far the light already went before `origin`.
+fn traceScene(origin: vec3f, direction: vec3f, travelled: f32) -> SceneHit {
+  var result = SceneHit(NO_HIT, vec4f(0.0));
+
+  if (frame.floorThickness > 0.0) {
+    let low = vec3f(frame.tankMin.x, -frame.floorThickness, frame.tankMin.z);
+    let high = vec3f(frame.tankMax.x, 0.0, frame.tankMax.z);
+    let hit = intersectBox(origin, direction, low, high);
+    if (hit.near < hit.far && hit.far > 0.0) {
+      result.distance = max(hit.near, 0.0);
+      let point = origin + direction * result.distance;
+      var albedo = frame.floorColor;
+      var sunColor = SUN_COLOR;
+      if (hit.normal.y > 0.5) {
+        albedo *= tileShade(point.xz - frame.tankMin.xz, travelled + result.distance);
+        sunColor = sunThroughWater(point);
+      }
+      result.color = shadeSolid(albedo, point, hit.normal, sunColor);
+    }
+  }
+
+  // Solids are cut off at the tank walls and the floor, and show a flat face there.
+  let tank = intersectBox(
+    origin,
+    direction,
+    frame.tankMin,
+    vec3f(frame.tankMax.x, NO_HIT, frame.tankMax.z),
+  );
+  let start = max(tank.near, 0.0);
+  if (tank.far <= start) {
+    return result;
+  }
+  let entry = origin + direction * start;
+  for (var i = 0u; i < MAX_COLLIDERS; i++) {
+    let collider = worldCollider(i);
+    if (collider.shape == SHAPE_NONE) {
+      continue;
+    }
+    let isCut = tank.near > 0.0 && colliderSurface(collider, entry).distance < 0.0;
+    let distance = select(intersectCollider(collider, origin, direction), start, isCut);
+    if (distance >= start && distance <= tank.far && distance < result.distance) {
+      let point = origin + direction * distance;
+      let normal = select(colliderNormal(collider, point), tank.normal, isCut);
+      let material = colliderMaterial(i, collider, point);
+      result = SceneHit(distance, shadeCollider(material, point, normal, direction));
+    }
+  }
+  return result;
+}
+
+// What the water reflects: a sky that is brightest at the horizon, and the sun.
+fn environment(direction: vec3f) -> vec3f {
+  let horizon = vec3f(1.55, 1.60, 1.65);
+  let zenith = vec3f(0.35, 0.52, 0.74);
+  let ground = vec3f(0.34, 0.36, 0.37);
+  let sky = mix(horizon, zenith, pow(max(direction.y, 0.0), 0.6));
+  let base = mix(ground, sky, smoothstep(-0.25, 0.05, direction.y));
+
+  let toSun = max(dot(direction, normalize(SUN_DIRECTION)), 0.0);
+  return base + SUN_COLOR * (0.5 * pow(toSun, 10.0) + 30.0 * pow(toSun, 500.0));
+}
