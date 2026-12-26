@@ -10,6 +10,8 @@ export interface AppearanceOptions {
   /** Color of the tiled floor, or `null` for no floor. */
   floorColor?: string | null;
   colliderColor?: string;
+  /** How white the foam and spray are. 1 is normal and 0 turns them off. */
+  foam?: number;
   /** `transparent` lets the page show through the canvas. */
   background?: string;
 }
@@ -20,6 +22,7 @@ export interface ResolvedAppearance {
   readonly scatter: Vec3;
   readonly floor: Vec3 | null;
   readonly solid: Vec3;
+  readonly foam: number;
   readonly background: readonly [number, number, number, number];
 }
 
@@ -32,9 +35,10 @@ export function resolveAppearance(
 ): ResolvedAppearance {
   const {
     waterColor = '#5aa9b8',
-    clarity = tankHeight * 0.6,
+    clarity = tankHeight * 1.8,
     floorColor = '#d3dcdb',
     colliderColor = '#e2572b',
+    foam = 1,
     background = 'transparent',
   } = options;
   const water = parseColor(waterColor);
@@ -49,6 +53,7 @@ export function resolveAppearance(
     ],
     floor: floorColor === null ? null : parseColor(floorColor),
     solid: parseColor(colliderColor),
+    foam: Math.max(foam, 0),
     background: background === 'transparent' ? [0, 0, 0, 0] : [...parseColor(background), 1],
   };
 }

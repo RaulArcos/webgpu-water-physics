@@ -31,6 +31,15 @@ Structs used by both TypeScript and WGSL are defined once, with `defineStruct` i
 
 A frame runs as many substeps as fit in the elapsed time (`FixedStepClock`).
 
+## Foam
+
+`foam.ts` keeps a second set of particles for air: spray, surface foam and bubbles. They follow the water and never push it. Two stages run once per frame, after the substeps:
+
+1. **`move-foam.wgsl`**: how much water is around a particle decides what it is. In the air it flies, in the water it rises, and at the surface it drifts with the flow. That is what gathers foam into streaks.
+2. **`spawn-foam.wgsl`**: water at the surface that is fast and turbulent gives off new ones. Turbulence is a speed difference in m/s, so the amount does not depend much on the particle count.
+
+They are stored in a ring of at most 262,144, where new ones replace the oldest. With `appearance.foam` at 0, neither the stages nor the foam pass run.
+
 ### Decisions worth knowing
 
 - **Walls are mirrors.** A node outside the tank is its reflection inside, with the velocity through the wall reversed (`nodeAt` in `kernel.wgsl`). An earlier version clamped velocities at the walls and corrected the density next to them. That added energy, and still water boiled.
@@ -40,7 +49,7 @@ A frame runs as many substeps as fit in the elapsed time (`FixedStepClock`).
 - **Floating solids live on the GPU.** Whatever momentum a solid takes from the water in `update-grid.wgsl` is handed to it as force and torque. Buoyancy is not a formula, it follows from the water pressure. `ColliderSet` uploads user changes and reads poses back a few frames later.
 - **Boats have two shapes.** The water feels a simple hull and cabin (`boatDistance` in `collider.wgsl`). The renderer draws a detailed one with the same outline (`boat.wgsl`), because a mast is thinner than a grid cell. The boat carries its weight low and towards the stern, where the hull is fullest, so it floats level and rights itself.
 - **Density next to solids is corrected.** Without it, water packs too tightly against a hull and lifts it too little. The tests compare floating depth with Archimedes.
-- **At most one 60 Hz frame of work per frame.** A slightly slow GPU would otherwise ask itself for more and more substeps.
+- **At most one 60 Hz frame of work per frame,** unless `realTimeFps` says otherwise. A slightly slow GPU would otherwise ask itself for more and more substeps.
 - **Speed of sound.** Real water would need far smaller timesteps. We use a much slower one, which lets a deep pool compress by a few percent.
 
 The physics tests in `tests/gpu` cover each of these.
@@ -50,8 +59,9 @@ The physics tests in `tests/gpu` cover each of these.
 1. **Caustics**: draw the water height from above, blur it, and compute how the surface focuses sunlight.
 2. **Particle depth**: draw particles as spheres and keep the nearest depth.
 3. **Smoothing**: a narrow-range filter melts the spheres into one surface.
-4. **Thickness**: add up how much water and foam is behind each pixel, at half resolution.
-5. **Composite**: rebuild the normal, then refract, reflect, absorb and add foam.
+4. **Thickness**: add up how much water is behind each pixel, at half resolution.
+5. **Foam**: paint foam onto the surface as soft patches with a lace texture, and spray as dots, at half resolution (`foam-pass.ts`).
+6. **Composite**: rebuild the normal, then refract, reflect, absorb and add foam. The lace is cut out of the summed density here, so thin foam is threads and thick foam is solid.
 
 The floor and colliders are not meshes. `scene.wgsl` traces them analytically, so a refracted ray sees the right part of the scene, not a shifted copy of the screen.
 

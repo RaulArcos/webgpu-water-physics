@@ -9,11 +9,13 @@ export interface Settings {
   viscosity: number;
   /** Metres */
   clarity: number;
+  /** 1 is normal, 0 is none. */
+  foam: number;
   color: string;
 }
 
 interface Slider {
-  readonly key: 'particles' | 'gravity' | 'viscosity' | 'clarity';
+  readonly key: 'particles' | 'gravity' | 'viscosity' | 'clarity' | 'foam';
   readonly label: string;
   readonly min: number;
   readonly max: number;
@@ -40,7 +42,8 @@ const SLIDERS: readonly Slider[] = [
     logarithmic: true,
     format: (v) => `${(v * 1e6).toLocaleString('en', { maximumSignificantDigits: 2 })}× water`,
   },
-  { key: 'clarity', label: 'Clarity', min: 0.1, max: 4, format: (v) => `${v.toFixed(1)} m` },
+  { key: 'clarity', label: 'Clarity', min: 0.3, max: 12, format: (v) => `${v.toFixed(1)} m` },
+  { key: 'foam', label: 'Foam', min: 0, max: 2, format: (v) => `${Math.round(v * 100)}%` },
 ];
 
 const STATS = ['GPU', 'Frame rate', 'Frame time', 'Speed', 'Particles'] as const;
@@ -102,6 +105,12 @@ export class Panel {
     this.#water = water;
     this.#startInterval();
     water.onFrame(() => this.#countFrame());
+  }
+
+  /** Shows a new particle count without reporting a change. */
+  setParticles(particles: number): void {
+    this.settings.particles = particles;
+    this.#refreshers.forEach((refresh) => refresh());
   }
 
   #startInterval(): void {

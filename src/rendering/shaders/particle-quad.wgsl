@@ -8,8 +8,7 @@ struct QuadVertex {
   // -1 to 1 across the quad.
   @location(0) corner: vec2f,
   @location(1) viewCenter: vec3f,
-  @location(2) @interpolate(flat) foam: f32,
-  @location(3) @interpolate(flat) radius: f32,
+  @location(2) @interpolate(flat) radius: f32,
 }
 
 // Loose droplets are drawn smaller than particles that are part of a body of water.
@@ -30,7 +29,7 @@ fn vertexMain(
   let crowding = smoothstep(0.3, 0.8, particle.density / PARTICLES_PER_CELL);
   let radius = radiusScale * frame.particleRadius * mix(DROPLET_SCALE, 1.0, crowding);
   let clip = frame.projection * vec4f(center + vec3f(corner * radius, 0.0), 1.0);
-  return QuadVertex(clip, corner, center, particle.foam, radius);
+  return QuadVertex(clip, corner, center, radius);
 }
 
 // Height of the unit sphere above the quad. Discards pixels outside it.

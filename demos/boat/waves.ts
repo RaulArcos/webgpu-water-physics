@@ -17,14 +17,13 @@ export class Waves {
   #across = 0;
 
   /**
-   * `rhythm` is how fast to rock along and across the tank, in radians per second. Keep it clear of
-   * the rhythms the water sloshes at by itself, or the waves keep growing. Two unrelated values
-   * make a pattern that never settles.
+   * How fast to rock along and across the tank, in radians per second. Keep it clear of the rhythms
+   * the water sloshes at by itself, or the waves keep growing. Two unrelated values make a pattern
+   * that never settles.
    */
-  constructor(
-    buttons: Iterable<HTMLElement>,
-    readonly rhythm: readonly [along: number, across: number],
-  ) {
+  rhythm: readonly [along: number, across: number] = [1, 1];
+
+  constructor(buttons: Iterable<HTMLElement>) {
     onChoice(buttons, (button) => (this.#target = STRENGTHS[button.dataset.waves!]!));
   }
 

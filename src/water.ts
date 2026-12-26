@@ -62,6 +62,11 @@ export interface WaterOptions {
   autoplay?: boolean;
   /** Canvas pixels per CSS pixel. Lower is faster. */
   pixelRatio?: number;
+  /**
+   * Lowest frame rate at which the water still moves at its real speed. Below it, the water slows
+   * down. A lower value keeps the speed on slow devices, but costs them more frames.
+   */
+  realTimeFps?: number;
   /** Called if the GPU goes away while running. */
   onError?: (error: WaterError) => void;
 }
@@ -72,6 +77,8 @@ export type FrameCallback = (elapsed: number) => void;
 const DEFAULT_TANK: TankSize = { width: 2, height: 1, depth: 1 };
 const DEFAULT_FILL = 0.4;
 const DEFAULT_MAX_FILL = 0.6;
+/** Just under 60, which leaves some room for jitter. */
+const DEFAULT_REAL_TIME_FPS = 58;
 /** Rendering above 1 on ordinary screens smooths the edges. Above 2 only costs time. */
 const PIXEL_RATIO_RANGE = [1.5, 2] as const;
 
@@ -124,6 +131,10 @@ export class Water {
     if (typeof fill === 'number' && !(fill >= 0 && fill <= 1)) {
       throw new WaterError('invalid-option', 'fill must be between 0 and 1');
     }
+    const { realTimeFps = DEFAULT_REAL_TIME_FPS } = options;
+    if (!(realTimeFps > 0)) {
+      throw new WaterError('invalid-option', 'realTimeFps must be greater than 0');
+    }
     const tank = options.tank ?? DEFAULT_TANK;
     const config = createSimulationConfig({
       tank,
@@ -168,8 +179,9 @@ export class Water {
 
     this.camera = new OrbitCamera(tankMin, tankMax, options.camera);
     this.#simulation = new FluidSimulation(device, config);
+    this.#simulation.foam.enabled = appearance.foam > 0;
     this.#renderer = new WaterRenderer(context, format, this.#simulation, appearance);
-    this.#clock = new FixedStepClock(config.timeStep);
+    this.#clock = new FixedStepClock(config.timeStep, 1 / realTimeFps);
     this.#controls = new PointerControls(canvas, this.camera, tankMin, tankMax, {
       stir: options.interaction?.stir ?? true,
       orbit: options.interaction?.orbit ?? true,
@@ -217,7 +229,9 @@ export class Water {
   /** Changes only the given options. */
   setAppearance(options: AppearanceOptions): void {
     this.#appearance = { ...this.#appearance, ...options };
-    this.#renderer.setAppearance(resolveAppearance(this.#appearance, this.tank.height));
+    const appearance = resolveAppearance(this.#appearance, this.tank.height);
+    this.#simulation.foam.enabled = appearance.foam > 0;
+    this.#renderer.setAppearance(appearance);
   }
 
   get particleCount(): number {

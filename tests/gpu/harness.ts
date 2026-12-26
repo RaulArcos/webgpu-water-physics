@@ -3,7 +3,7 @@ import { createRandom } from '../../src/math/random';
 import type { Vec3 } from '../../src/math/vec3';
 import { createSimulationConfig, type SimulationOptions } from '../../src/simulation/config';
 import { FluidSimulation } from '../../src/simulation/fluid-simulation';
-import { ParticleLayout } from '../../src/simulation/layouts';
+import { FoamLayout, ParticleLayout } from '../../src/simulation/layouts';
 import { fillBox } from '../../src/simulation/seeding';
 
 Object.assign(globalThis, globals);
@@ -53,12 +53,12 @@ export function pour(simulation: FluidSimulation, min: Vec3, max: Vec3): void {
   );
 }
 
-/** Advances in short submissions so the driver never sees one very long command buffer. */
+/** Advances in short submissions, like frames do. */
 export async function run(simulation: FluidSimulation, seconds: number): Promise<void> {
   const steps = Math.round(seconds / simulation.config.timeStep);
-  for (let done = 0; done < steps; done += 32) {
+  for (let done = 0; done < steps; done += 16) {
     const encoder = simulation.device.createCommandEncoder();
-    simulation.step(encoder, Math.min(32, steps - done));
+    simulation.step(encoder, Math.min(16, steps - done));
     simulation.device.queue.submit([encoder.finish()]);
   }
   await simulation.device.queue.onSubmittedWorkDone();
@@ -67,16 +67,7 @@ export async function run(simulation: FluidSimulation, seconds: number): Promise
 export async function readParticles(simulation: FluidSimulation): Promise<ParticleSnapshot> {
   const { particleCount, particleBuffer, config } = simulation;
   const size = particleCount * ParticleLayout.size;
-  const staging = simulation.device.createBuffer({
-    size,
-    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-  });
-  const encoder = simulation.device.createCommandEncoder();
-  encoder.copyBufferToBuffer(particleBuffer, 0, staging, 0, size);
-  simulation.device.queue.submit([encoder.finish()]);
-  await staging.mapAsync(GPUMapMode.READ);
-  const data = new Float32Array(staging.getMappedRange().slice(0));
-  staging.destroy();
+  const data = await readBuffer(simulation.device, particleBuffer, size);
 
   const { offsets, size: stride } = ParticleLayout;
   const at = (i: number, offset: number) => data[(i * stride + offset) / 4] ?? NaN;
@@ -91,6 +82,39 @@ export async function readParticles(simulation: FluidSimulation): Promise<Partic
     snapshot.relativeDensity.push(at(i, offsets.density) / 4);
   }
   return snapshot;
+}
+
+/** World positions of all the foam that is still there. */
+export async function readFoam({ foam, device, config }: FluidSimulation): Promise<Vec3[]> {
+  const data = await readBuffer(device, foam.buffer, foam.buffer.size);
+  const { offsets, size } = FoamLayout;
+  const { tankOrigin, cellSize } = config;
+  const positions: Vec3[] = [];
+  for (let start = 0; start < data.length; start += size / 4) {
+    if (!(data[start + offsets.life / 4]! > 0)) continue;
+    const world = (axis: 0 | 1 | 2) =>
+      data[start + offsets.position / 4 + axis]! * cellSize + tankOrigin[axis];
+    positions.push([world(0), world(1), world(2)]);
+  }
+  return positions;
+}
+
+async function readBuffer(
+  device: GPUDevice,
+  buffer: GPUBuffer,
+  size: number,
+): Promise<Float32Array> {
+  const staging = device.createBuffer({
+    size,
+    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+  });
+  const encoder = device.createCommandEncoder();
+  encoder.copyBufferToBuffer(buffer, 0, staging, 0, size);
+  device.queue.submit([encoder.finish()]);
+  await staging.mapAsync(GPUMapMode.READ);
+  const data = new Float32Array(staging.getMappedRange().slice(0));
+  staging.destroy();
+  return data;
 }
 
 /** Waits until floating colliders have their current pose. */

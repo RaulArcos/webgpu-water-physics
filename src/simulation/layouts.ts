@@ -18,9 +18,11 @@ export const SimulationParams = defineStruct('SimulationParams', {
   /** How much of the stir velocity is applied each substep, 0 to 1. */
   stirStrength: 'f32',
   stirVelocity: 'vec3f',
-  soundSpeed: 'f32',
-  /** Multiplier applied to foam each substep. */
-  foamDecay: 'f32',
+  /** Seconds in one substep and metres in one cell, for the few effects that need real units. */
+  timeStep: 'f32',
+  cellSize: 'f32',
+  /** Substeps in this frame. */
+  substeps: 'u32',
   /** Share of the measured density blended into each particle per substep, 0 to 1. */
   densityCorrection: 'f32',
   /** 1 if water leaving the tank along x comes back at the other end, or 0 for walls there. */
@@ -38,10 +40,18 @@ export const ParticleLayout = defineStruct('Particle', {
   /** Particles per cell around this one. */
   density: 'f32',
   velocity: 'vec3f',
-  /** 0 is clear water, 1 is fully aerated. */
-  foam: 'f32',
   /** Local velocity gradient (the APIC "C" matrix). */
   affine: 'mat3x3f',
+});
+
+/** One patch of foam, droplet of spray or cloud of bubbles. */
+export const FoamLayout = defineStruct('FoamParticle', {
+  position: 'vec3f',
+  /** Seconds left. Not in use at 0 or below. */
+  life: 'f32',
+  velocity: 'vec3f',
+  /** How much water is around it: 0 is flying, 1 is deep under water. */
+  wetness: 'f32',
 });
 
 /** In solver units, like everything else here. The renderer converts it to metres. */

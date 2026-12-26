@@ -182,6 +182,33 @@ button {
   text-align: center;
 }
 
+/* Keep the water in view on phones. Blurring what is behind a panel also costs a lot there. */
+@media (max-width: 600px) {
+  .panel,
+  .controls {
+    background: rgb(255 255 255 / 0.85);
+    backdrop-filter: none;
+  }
+
+  .panel {
+    width: 210px;
+  }
+
+  .controls {
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+  }
+
+  .controls .choice {
+    margin-bottom: 8px;
+  }
+
+  .controls .keys {
+    display: none;
+  }
+}
+
 /* Text pages */
 .article {
   max-width: 720px;

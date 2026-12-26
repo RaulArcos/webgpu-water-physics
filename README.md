@@ -9,7 +9,7 @@ Particle-based water for the browser. MLS-MPM on WebGPU compute shaders, written
 
 These are the `boat` and `stream` demos at their default particle counts, about 200,000, rendered at full speed. A slower GPU shows them in slow motion.
 
-No runtime dependencies, about 27 kB gzipped.
+No runtime dependencies, about 32 kB gzipped.
 
 ## Use it
 
@@ -68,6 +68,7 @@ try {
 Give the canvas a size in CSS. Lengths are in metres, Y is up, and the origin is the centre of the tank floor.
 
 - `water.colliders` and `water.emitters` are plain arrays. Change them whenever you like.
+- Foam and spray appear by themselves where the water breaks. Set `appearance.foam` from 0 (none) up; 1 is normal.
 - `water.gravity`, `water.viscosity` and `water.setAppearance()` work while it runs.
 - `water.camera` has an `azimuth`, `elevation`, `zoom` and `target`. Set `target` every frame to follow something.
 - `play()`, `pause()`, `reset()` and `destroy()` do what they say.
@@ -122,7 +123,7 @@ On a Radeon 780M, an integrated laptop GPU:
 | 95,000, splashing | 48 fps     | 76% of real time |
 | 175,000, waves    | 62 fps     | 82% of real time |
 
-If a GPU cannot keep up, the water moves in slow motion instead of freezing the page. Use `low` for phones. On laptops with two GPUs, the browser decides which one runs the page. In Windows you can change that under Settings > System > Display > Graphics.
+If a GPU cannot keep up, the water moves in slow motion instead of freezing the page. On phones, start with `quality: 'low'` or about 60,000 particles, `pixelRatio: 1.25` and `realTimeFps: 28`. The last one lets the water keep its real speed at 30 fps. On laptops with two GPUs, the browser decides which one runs the page. In Windows you can change that under Settings > System > Display > Graphics.
 
 Needs a browser with WebGPU, on HTTPS or localhost.
 

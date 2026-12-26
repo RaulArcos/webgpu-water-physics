@@ -43,7 +43,6 @@ const COURANT_NUMBER = 0.5;
 const DISPATCH_LIMIT = 65_535 * 64;
 
 const REFERENCE_GRAVITY = 9.81;
-const FOAM_LIFETIME_SECONDS = 0.7;
 
 /** Time for a particle's tracked density to settle on the measured one. */
 const DENSITY_CORRECTION_SECONDS = 0.05;
@@ -79,9 +78,7 @@ export interface SimulationConfig {
   /** Kinematic viscosity at the start, in m²/s. */
   readonly viscosity: number;
   /** The remaining values are in solver units: cells and substeps. */
-  readonly soundSpeed: number;
   readonly stiffness: number;
-  readonly foamDecay: number;
   readonly densityCorrection: number;
   readonly isLooped: boolean;
 }
@@ -121,10 +118,8 @@ export function createSimulationConfig(options: SimulationOptions): SimulationCo
       Math.ceil(gridSize[0] * gridSize[1] * gridSize[2] * PARTICLES_PER_CELL * maxFill),
       DISPATCH_LIMIT,
     ),
-    soundSpeed: COURANT_NUMBER,
     stiffness: (PARTICLES_PER_CELL * COURANT_NUMBER ** 2) / TAIT_EXPONENT,
     viscosity,
-    foamDecay: Math.exp(-timeStep / FOAM_LIFETIME_SECONDS),
     isLooped: options.isLooped ?? false,
     densityCorrection: 1 - Math.exp(-timeStep / DENSITY_CORRECTION_SECONDS),
   };

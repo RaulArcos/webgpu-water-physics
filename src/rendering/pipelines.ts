@@ -21,7 +21,11 @@ export function createPassPipeline(
   return device.createRenderPipeline({
     label,
     layout: 'auto',
-    vertex: { module, entryPoint: geometry === 'quads' ? 'vertexMain' : 'fullscreenVertex' },
+    vertex: {
+      module,
+      entryPoint: geometry === 'quads' ? 'vertexMain' : 'fullscreenVertex',
+      ...(constants && geometry === 'quads' && { constants }),
+    },
     fragment: {
       module,
       entryPoint: 'fragmentMain',

@@ -6,10 +6,12 @@ import colliderWgsl from '../simulation/shaders/collider.wgsl?raw';
 import type { ResolvedAppearance } from './appearance';
 import { Caustics } from './caustics';
 import { parseColor } from './color';
+import { FOAM_DOWNSCALE, FOAM_FORMAT, FoamPass } from './foam-pass';
 import { FrameLayout } from './layouts';
 import type { CameraFrame } from './orbit-camera';
 import { bindResources, createPassPipeline, drawPass, TextureSet } from './pipelines';
 import boatWgsl from './shaders/boat.wgsl?raw';
+import cameraRayWgsl from './shaders/camera-ray.wgsl?raw';
 import compositeWgsl from './shaders/composite.wgsl?raw';
 import fullscreenWgsl from './shaders/fullscreen.wgsl?raw';
 import particleDepthWgsl from './shaders/particle-depth.wgsl?raw';
@@ -30,7 +32,7 @@ const TILES_ACROSS = 8;
 const FLOOR_THICKNESS = 0.05;
 
 const SURFACE_FORMAT = 'r32float';
-const THICKNESS_FORMAT = 'rg16float';
+const THICKNESS_FORMAT = 'r16float';
 const DEPTH_FORMAT = 'depth32float';
 
 /** Textures and bind groups that depend on the canvas size. */
@@ -40,6 +42,8 @@ interface Targets {
   readonly scratch: GPUTextureView;
   readonly depth: GPUTextureView;
   readonly thickness: GPUTextureView;
+  readonly foam: GPUTextureView;
+  readonly foamBindings: GPUBindGroup;
   readonly smoothHorizontal: GPUBindGroup;
   readonly smoothVertical: GPUBindGroup;
   readonly composite: GPUBindGroup;
@@ -72,6 +76,7 @@ export class WaterRenderer {
   readonly #depthBindings: GPUBindGroup;
   readonly #thicknessBindings: GPUBindGroup;
   readonly #caustics: Caustics;
+  readonly #foamPass: FoamPass;
   #targets: Targets | null = null;
   #defaultColor: ResolvedAppearance['solid'] = [0, 0, 0];
 
@@ -102,6 +107,7 @@ export class WaterRenderer {
     const particleInputs = [{ buffer: this.#frameBuffer }, { buffer: simulation.particleBuffer }];
     this.#depthBindings = bindResources(device, this.#pipelines.depth, particleInputs);
     this.#thicknessBindings = bindResources(device, this.#pipelines.thickness, particleInputs);
+    this.#foamPass = new FoamPass(simulation, this.#frameBuffer);
     this.#caustics = new Caustics(simulation, this.#frameBuffer, FrameLayout.wgsl, particleModules);
   }
 
@@ -138,6 +144,9 @@ export class WaterRenderer {
         target: targets.surface,
       });
     }
+    if (this.#simulation.foam.enabled) {
+      this.#foamPass.render(encoder, targets.foamBindings, targets.foam);
+    }
     drawPass(encoder, {
       pipeline: pipelines.composite,
       bindings: targets.composite,
@@ -149,6 +158,7 @@ export class WaterRenderer {
     this.#frameBuffer.destroy();
     this.#colorBuffer.destroy();
     this.#caustics.destroy();
+    this.#foamPass.destroy();
     this.#targets?.textures.destroy();
     this.#targets = null;
   }
@@ -162,6 +172,7 @@ export class WaterRenderer {
       absorption: appearance.absorption,
       scatter: appearance.scatter,
       background: appearance.background,
+      foamAmount: appearance.foam,
     });
   }
 
@@ -207,6 +218,7 @@ export class WaterRenderer {
     const scratch = textures.createView('surface scratch', SURFACE_FORMAT);
     const depth = textures.createView('depth', DEPTH_FORMAT);
     const thickness = textures.createView('thickness', THICKNESS_FORMAT, THICKNESS_DOWNSCALE);
+    const foam = textures.createView('foam', FOAM_FORMAT, FOAM_DOWNSCALE);
 
     const frame = { buffer: this.#frameBuffer };
     const { smoothHorizontal, smoothVertical, composite } = this.#pipelines;
@@ -216,6 +228,8 @@ export class WaterRenderer {
       scratch,
       depth,
       thickness,
+      foam,
+      foamBindings: this.#foamPass.bind(surface),
       smoothHorizontal: bindResources(this.#device, smoothHorizontal, [frame, surface]),
       smoothVertical: bindResources(this.#device, smoothVertical, [frame, scratch]),
       composite: bindResources(this.#device, composite, [
@@ -226,6 +240,7 @@ export class WaterRenderer {
         this.#sampler,
         this.#caustics.output,
         { buffer: this.#colorBuffer },
+        foam,
       ]),
     };
     return this.#targets;
@@ -273,6 +288,7 @@ function createPipelines(
         `const MAX_COLLIDERS = ${MAX_COLLIDERS};\n`,
         colliderWgsl,
         fullscreenWgsl,
+        cameraRayWgsl,
         boatWgsl,
         sceneWgsl,
         compositeWgsl,

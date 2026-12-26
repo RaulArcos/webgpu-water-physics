@@ -48,13 +48,13 @@ describe('createSimulationConfig', () => {
 
 describe('FixedStepClock', () => {
   it('carries leftover time into the next frame', () => {
-    const clock = new FixedStepClock(0.004);
+    const clock = new FixedStepClock(0.004, 1 / 58);
     expect(clock.advance(0.01)).toBe(2);
     expect(clock.advance(0.01)).toBe(3);
   });
 
-  it('never asks a slow device for more work than a 60 Hz frame needs', () => {
-    const clock = new FixedStepClock(0.001);
+  it('never asks a slow device for more work than its limit', () => {
+    const clock = new FixedStepClock(0.001, 1 / 58);
     for (const elapsed of [0.02, 0.05, 10]) {
       expect(clock.advance(elapsed)).toBeLessThanOrEqual(18);
     }

@@ -24,4 +24,6 @@ export const FrameLayout = defineStruct('Frame', {
   /** Alpha is 0 for a transparent canvas. */
   background: 'vec4f',
   resolution: 'vec2f',
+  /** Multiplies how much of the water the foam covers. */
+  foamAmount: 'f32',
 });

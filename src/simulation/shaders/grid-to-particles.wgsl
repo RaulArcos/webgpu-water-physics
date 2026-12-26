@@ -68,10 +68,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
   position = clamp(position, vec3f(WALL_MARGIN), vec3f(params.gridSize) - WALL_MARGIN);
 
-  // Fast water that has broken apart picks up air and turns white, then clears slowly.
-  let sparse = 1.0 - smoothstep(0.35, 0.75, density / params.restDensity);
-  let fast = smoothstep(0.15, 0.5, length(velocity) / params.soundSpeed);
-  let foam = max(particles[id.x].foam * params.foamDecay, sparse * fast);
-
-  particles[id.x] = Particle(position, density, velocity, foam, affine);
+  particles[id.x] = Particle(position, density, velocity, affine);
 }

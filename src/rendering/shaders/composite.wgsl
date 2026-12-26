@@ -7,16 +7,13 @@
 @group(0) @binding(4) var linearSampler: sampler;
 @group(0) @binding(5) var caustics: texture_2d<f32>;
 @group(0) @binding(6) var<uniform> colliderColors: array<vec4f, MAX_COLLIDERS>;
+@group(0) @binding(7) var foam: texture_2d<f32>;
 
 const AIR_TO_WATER = 1.0 / 1.333;
 const REFLECTANCE_AT_NORMAL = 0.02;
+// Average brightness of the lace texture.
+const LACE_MEAN = 0.62;
 const FOAM_COLOR = vec3f(0.93, 0.96, 0.98);
-
-// Unnormalised ray whose length along the camera axis is 1, so `depth * ray` is a position.
-fn cameraRay(pixel: vec2f) -> vec3f {
-  let screen = pixel / frame.resolution * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
-  return frame.cameraForward + frame.cameraRight * screen.x + frame.cameraUp * screen.y;
-}
 
 fn surfaceOffset(pixel: vec2i) -> vec4f {
   let depth = textureLoad(surface, pixel, 0).x;
@@ -53,10 +50,44 @@ fn over(front: vec4f, back: vec4f) -> vec4f {
   return front + back * (1.0 - front.a);
 }
 
-fn shadeWater(pixel: vec2i, uv: vec2f, direction: vec3f, distance: f32) -> vec4f {
+fn foamAt(uv: vec2f) -> vec4f {
+  return textureSampleLevel(foam, linearSampler, uv, 0.0);
+}
+
+// Thin foam is only the threads of the lace. The denser it gets, the more its holes close.
+fn foamCover(amounts: vec4f) -> f32 {
+  let density = 1.0 - exp(-0.3 * amounts.r * frame.foamAmount);
+  // Averaging many patches flattens the lace, so put the lost contrast back.
+  let average = amounts.g / max(amounts.r, 1e-4);
+  let lace = LACE_MEAN + (average - LACE_MEAN) * sqrt(1.0 + 3.0 * amounts.r);
+  let hole = mix(0.8, -0.35, density);
+  let threads = smoothstep(hole, hole + 0.55, lace);
+  let film = threads * smoothstep(0.0, 0.3, density) * mix(0.6, 1.0, density);
+  let spray = 1.0 - exp(-amounts.b * frame.foamAmount);
+  return 1.0 - (1.0 - 0.95 * film) * (1.0 - spray);
+}
+
+// Foam and spray in front of `distance`. `normal` is that of the water below, or zero without any.
+fn shadeFoam(uv: vec2f, distance: f32, rayLength: f32, normal: vec3f) -> vec4f {
+  let amounts = foamAt(uv);
+  let total = amounts.r + amounts.b;
+  if (total <= 0.0 || amounts.a / total * rayLength > distance) {
+    return vec4f(0.0);
+  }
+  let cover = foamCover(amounts);
+  let sun = normalize(SUN_DIRECTION);
+  let towardsSun = normalize(vec2f(dot(sun, frame.cameraRight), -dot(sun, frame.cameraUp)));
+  let shift = 2.0 * towardsSun / frame.resolution;
+  // Foam that is higher than what lies between it and the sun catches more light.
+  let relief = foamCover(foamAt(uv - shift)) - foamCover(foamAt(uv + shift));
+  let slope = select(0.0, dot(normal, sun) - sun.y, any(normal != vec3f(0.0)));
+  let light = clamp(0.86 - 0.2 * relief + 0.45 * slope, 0.45, 1.0);
+  return vec4f(FOAM_COLOR * light, 1.0) * cover;
+}
+
+fn shadeWater(uv: vec2f, direction: vec3f, distance: f32, normal: vec3f) -> vec4f {
   let point = frame.cameraPosition + direction * distance;
-  let normal = flattenAgainstWalls(surfaceNormal(pixel, surfaceOffset(pixel)), point);
-  let amounts = textureSampleLevel(thickness, linearSampler, uv, 0.0).xy;
+  let amount = textureSampleLevel(thickness, linearSampler, uv, 0.0).x;
 
   let facing = clamp(dot(normal, -direction), 0.0, 1.0);
   let fresnel = REFLECTANCE_AT_NORMAL + (1.0 - REFLECTANCE_AT_NORMAL) * pow(1.0 - facing, 5.0);
@@ -64,7 +95,7 @@ fn shadeWater(pixel: vec2i, uv: vec2f, direction: vec3f, distance: f32) -> vec4f
 
   let refracted = refract(direction, normal, AIR_TO_WATER);
   let behind = traceScene(point, refracted, distance);
-  let path = min(amounts.x, behind.distance);
+  let path = min(amount, behind.distance);
   let transmittance = exp(-frame.absorption * path);
   // The canvas has a single alpha, so it cannot tint the page per channel. Let through what every
   // channel transmits, and add the rest as if the page behind were white.
@@ -76,14 +107,10 @@ fn shadeWater(pixel: vec2i, uv: vec2f, direction: vec3f, distance: f32) -> vec4f
       frame.scatter * (1.0 - transmittance),
     1.0 - clear * open,
   );
-  var color = mix(body, vec4f(reflected, 1.0), fresnel);
-
-  let foam = 1.0 - exp(-amounts.y / (1.5 * frame.cellSize));
-  let foamLight = 0.62 + 0.38 * max(dot(normal, normalize(SUN_DIRECTION)), 0.0);
-  color = mix(color, vec4f(FOAM_COLOR * foamLight, 1.0), foam * 0.85);
+  let color = mix(body, vec4f(reflected, 1.0), fresnel);
 
   // Let the thinnest films and droplet edges fade instead of ending in a hard outline.
-  return color * smoothstep(0.0, 0.1 * frame.cellSize, amounts.x);
+  return color * smoothstep(0.0, 0.1 * frame.cellSize, amount);
 }
 
 fn encodeSrgb(linear: vec3f) -> vec3f {
@@ -101,10 +128,14 @@ fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let scene = traceScene(frame.cameraPosition, direction, 0.0);
   var color = scene.color;
   let waterDistance = textureLoad(surface, pixel, 0).x * length(ray);
+  var normal = vec3f(0.0);
   if (waterDistance > 0.0 && waterDistance < scene.distance) {
-    let water = shadeWater(pixel, position.xy / frame.resolution, direction, waterDistance);
+    let point = frame.cameraPosition + direction * waterDistance;
+    normal = flattenAgainstWalls(surfaceNormal(pixel, surfaceOffset(pixel)), point);
+    let water = shadeWater(position.xy / frame.resolution, direction, waterDistance, normal);
     color = over(water, scene.color);
   }
+  color = over(shadeFoam(position.xy / frame.resolution, scene.distance, length(ray), normal), color);
   color = over(color, frame.background);
 
   // The browser blends the canvas with the page in sRGB, so encode before premultiplying.

@@ -3,6 +3,7 @@ import { scale, type Vec3 } from '../math/vec3';
 import type { Collider } from './collider';
 import { ColliderSet } from './collider-set';
 import { PARTICLES_PER_CELL, worldToGrid, type SimulationConfig } from './config';
+import { Foam } from './foam';
 import { ColliderLayout, MAX_COLLIDERS, ParticleLayout, SimulationParams } from './layouts';
 import accumulatorWgsl from './shaders/accumulator.wgsl?raw';
 import colliderWgsl from './shaders/collider.wgsl?raw';
@@ -12,6 +13,7 @@ import moveCollidersWgsl from './shaders/move-colliders.wgsl?raw';
 import particlesToGridWgsl from './shaders/particles-to-grid.wgsl?raw';
 import reactionWgsl from './shaders/reaction.wgsl?raw';
 import updateGridWgsl from './shaders/update-grid.wgsl?raw';
+import { createStage, runStage, type Stage } from './stage';
 
 /** Moves the water around a ray, like dragging a stick through it. World units. */
 export interface Stir {
@@ -22,7 +24,6 @@ export interface Stir {
   readonly radius: number;
 }
 
-const WORKGROUP_SIZE = 64;
 const ACCUMULATOR_CELL_BYTES = 16;
 const GRID_CELL_BYTES = 16;
 const REACTION_BYTES = 24;
@@ -38,11 +39,6 @@ const STREAM_REACH = 0.12;
 /** Explicit viscosity is unstable above roughly 1/6, in cells² per substep. */
 const MAX_VISCOSITY = 0.15;
 
-interface Stage {
-  readonly pipeline: GPUComputePipeline;
-  readonly bindings: GPUBindGroup;
-}
-
 /**
  * MLS-MPM fluid solver. Knows nothing about rendering or the DOM.
  *
@@ -53,6 +49,7 @@ interface Stage {
 export class FluidSimulation {
   readonly particleBuffer: GPUBuffer;
   readonly colliders: ColliderSet;
+  readonly foam: Foam;
 
   readonly #params = new StructArray(SimulationParams);
   readonly #paramsBuffer: GPUBuffer;
@@ -104,8 +101,8 @@ export class FluidSimulation {
       gridSize,
       restDensity: PARTICLES_PER_CELL,
       stiffness: config.stiffness,
-      soundSpeed: config.soundSpeed,
-      foamDecay: config.foamDecay,
+      timeStep: config.timeStep,
+      cellSize: config.cellSize,
       densityCorrection: config.densityCorrection,
       isLooped: config.isLooped ? 1 : 0,
       streamStrength: 1 - Math.exp(-config.timeStep / STREAM_RESPONSE_SECONDS),
@@ -119,12 +116,14 @@ export class FluidSimulation {
       `const MAX_COLLIDERS = ${MAX_COLLIDERS};\n`,
       colliderWgsl,
     ];
-    this.#particlesToGrid = this.#createStage(
+    this.#particlesToGrid = createStage(
+      device,
       'particles to grid',
       [ParticleLayout.wgsl, kernelWgsl, accumulatorWgsl, particlesToGridWgsl],
       [this.#paramsBuffer, this.particleBuffer, this.#accumulatorBuffer],
     );
-    this.#updateGrid = this.#createStage(
+    this.#updateGrid = createStage(
+      device,
       'update grid',
       [...colliderModule, accumulatorWgsl, reactionWgsl, updateGridWgsl],
       [
@@ -135,16 +134,25 @@ export class FluidSimulation {
         this.#reactionBuffer,
       ],
     );
-    this.#moveColliders = this.#createStage(
+    this.#moveColliders = createStage(
+      device,
       'move colliders',
       [...colliderModule, reactionWgsl, moveCollidersWgsl],
       [this.#paramsBuffer, this.colliders.buffer, this.#reactionBuffer],
     );
-    this.#gridToParticles = this.#createStage(
+    this.#gridToParticles = createStage(
+      device,
       'grid to particles',
       [...colliderModule, ParticleLayout.wgsl, kernelWgsl, gridToParticlesWgsl],
       [this.#paramsBuffer, this.particleBuffer, this.#gridBuffer, this.colliders.buffer],
     );
+    this.foam = new Foam(device, {
+      params: this.#paramsBuffer,
+      particles: this.particleBuffer,
+      grid: this.#gridBuffer,
+      colliders: this.colliders.buffer,
+      capacity: maxParticles,
+    });
   }
 
   get particleCount(): number {
@@ -192,6 +200,7 @@ export class FluidSimulation {
   clear(): void {
     this.#particleCount = 0;
     this.#nextParticle = 0;
+    this.foam.clear();
   }
 
   setGravity(gravity: Vec3): void {
@@ -230,26 +239,23 @@ export class FluidSimulation {
     this.colliders.update(colliders, elapsed);
   }
 
-  /** Records `substeps` steps of `config.timeStep` seconds each. */
+  /**
+   * Records `substeps` steps of `config.timeStep` seconds each. Foam moves once per call, so call this
+   * once per frame.
+   */
   step(encoder: GPUCommandEncoder, substeps: number): void {
     if (substeps === 0 || this.#particleCount === 0) return;
-    this.#params.set(0, { particleCount: this.#particleCount });
+    this.#params.set(0, { particleCount: this.#particleCount, substeps });
     this.device.queue.writeBuffer(this.#paramsBuffer, 0, this.#params.data);
 
-    const particleGroups = Math.ceil(this.#particleCount / WORKGROUP_SIZE);
-    const cellGroups = Math.ceil(this.#cellCount / WORKGROUP_SIZE);
     const pass = encoder.beginComputePass({ label: 'fluid simulation' });
-    const run = (stage: Stage, workgroups: number) => {
-      pass.setPipeline(stage.pipeline);
-      pass.setBindGroup(0, stage.bindings);
-      pass.dispatchWorkgroups(workgroups);
-    };
     for (let i = 0; i < substeps; i++) {
-      run(this.#particlesToGrid, particleGroups);
-      run(this.#updateGrid, cellGroups);
-      run(this.#moveColliders, 1);
-      run(this.#gridToParticles, particleGroups);
+      runStage(pass, this.#particlesToGrid, this.#particleCount);
+      runStage(pass, this.#updateGrid, this.#cellCount);
+      runStage(pass, this.#moveColliders);
+      runStage(pass, this.#gridToParticles, this.#particleCount);
     }
+    this.foam.step(pass, this.#particleCount);
     pass.end();
   }
 
@@ -260,27 +266,10 @@ export class FluidSimulation {
     this.#paramsBuffer.destroy();
     this.#reactionBuffer.destroy();
     this.colliders.destroy();
+    this.foam.destroy();
   }
 
   #toSolverVelocity(velocity: Vec3): Vec3 {
     return scale(velocity, this.config.timeStep / this.config.cellSize);
-  }
-
-  #createStage(label: string, modules: string[], buffers: GPUBuffer[]): Stage {
-    const module = this.device.createShaderModule({
-      label,
-      code: [SimulationParams.wgsl, ...modules].join('\n'),
-    });
-    const pipeline = this.device.createComputePipeline({
-      label,
-      layout: 'auto',
-      compute: { module },
-    });
-    const bindings = this.device.createBindGroup({
-      label,
-      layout: pipeline.getBindGroupLayout(0),
-      entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
-    });
-    return { pipeline, bindings };
   }
 }

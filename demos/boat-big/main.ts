@@ -1,7 +1,6 @@
 import { runBoatScene } from '../boat/scene';
 
 await runBoatScene({
-  // Fewer than this and the boat is only a few grid cells wide, which makes it float badly.
   particles: 450_000,
   tank: { width: 22, height: 1, depth: 13 },
   // Shallower than the small sea, to spend the particles on area.
