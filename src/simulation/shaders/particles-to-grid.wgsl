@@ -1,7 +1,7 @@
 // Step 1 of 4: every particle adds its mass, momentum and internal forces to nearby grid nodes.
 
 @group(0) @binding(0) var<uniform> params: SimulationParams;
-@group(0) @binding(1) var<storage, read> particles: array<Particle>;
+@group(0) @binding(1) var<storage, read> particles: array<StoredParticle>;
 @group(0) @binding(2) var<storage, read_write> accumulator: array<AccumulatorCell>;
 
 const BULK_VISCOSITY = 0.2;
@@ -36,18 +36,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // The 4 is the inverse inertia of the quadratic kernel. Particles have unit mass.
   let affineMomentum = particle.affine - stress * (4.0 / density);
 
-  let kernel = kernelAt(particle.position);
+  let fraction = fractionAt(particle.position);
+  let weights = weightsAt(fraction);
+  let nodes = nodesAround(vec3i(floor(particle.position)));
   for (var z = 0; z < 3; z++) {
     for (var y = 0; y < 3; y++) {
       for (var x = 0; x < 3; x++) {
-        let weight = kernel.weights[x].x * kernel.weights[y].y * kernel.weights[z].z;
-        let toNode = vec3f(vec3i(x, y, z) - 1) - kernel.fraction;
-        let node = nodeAt(kernel.base + vec3i(x, y, z));
-        let momentum = weight * node.mirror * (particle.velocity + affineMomentum * toNode);
-        atomicAdd(&accumulator[node.index].momentumX, toFixed(momentum.x));
-        atomicAdd(&accumulator[node.index].momentumY, toFixed(momentum.y));
-        atomicAdd(&accumulator[node.index].momentumZ, toFixed(momentum.z));
-        atomicAdd(&accumulator[node.index].mass, toFixed(weight));
+        let weight = weights[x].x * weights[y].y * weights[z].z;
+        let toNode = vec3f(vec3i(x, y, z) - 1) - fraction;
+        let node = nodeIndex(nodes, x, y, z);
+        let momentum = weight * nodeMirror(nodes, x, y, z) *
+          (particle.velocity + affineMomentum * toNode);
+        atomicAdd(&accumulator[node].momentumX, toFixed(momentum.x));
+        atomicAdd(&accumulator[node].momentumY, toFixed(momentum.y));
+        atomicAdd(&accumulator[node].momentumZ, toFixed(momentum.z));
+        atomicAdd(&accumulator[node].mass, toFixed(weight));
       }
     }
   }

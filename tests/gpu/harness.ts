@@ -2,8 +2,8 @@ import { create, globals } from 'webgpu';
 import { createRandom } from '../../src/math/random';
 import type { Vec3 } from '../../src/math/vec3';
 import { createSimulationConfig, type SimulationOptions } from '../../src/simulation/config';
-import { FluidSimulation } from '../../src/simulation/fluid-simulation';
-import { FoamLayout, ParticleLayout } from '../../src/simulation/layouts';
+import { FluidSimulation, type SolverOptions } from '../../src/simulation/fluid-simulation';
+import { FoamLayout } from '../../src/simulation/layouts';
 import { fillBox } from '../../src/simulation/seeding';
 
 Object.assign(globalThis, globals);
@@ -29,9 +29,14 @@ export interface ParticleSnapshot {
   readonly speeds: number[];
   /** 1 is undisturbed water. */
   readonly relativeDensity: number[];
+  /** Order in which they were added. */
+  readonly ids: number[];
 }
 
-export function createSimulation(options: Partial<SimulationOptions> = {}): FluidSimulation {
+export function createSimulation(
+  options: Partial<SimulationOptions> = {},
+  solver: SolverOptions = {},
+): FluidSimulation {
   if (!device) throw new Error('No GPU available');
   const resolved: SimulationOptions = {
     tank: { width: 1, height: 1, depth: 0.5 },
@@ -41,7 +46,7 @@ export function createSimulation(options: Partial<SimulationOptions> = {}): Flui
     maxFill: 0.6,
     ...options,
   };
-  const simulation = new FluidSimulation(device, createSimulationConfig(resolved));
+  const simulation = new FluidSimulation(device, createSimulationConfig(resolved), solver);
   simulation.setGravity(resolved.gravity);
   return simulation;
 }
@@ -65,21 +70,26 @@ export async function run(simulation: FluidSimulation, seconds: number): Promise
 }
 
 export async function readParticles(simulation: FluidSimulation): Promise<ParticleSnapshot> {
-  const { particleCount, particleBuffer, config } = simulation;
-  const size = particleCount * ParticleLayout.size;
+  const { particleCount, particleBuffer, config, format } = simulation;
+  const size = particleCount * format.size;
   const data = await readBuffer(simulation.device, particleBuffer, size);
 
-  const { offsets, size: stride } = ParticleLayout;
+  const { offsets, size: stride, density } = format;
   const at = (i: number, offset: number) => data[(i * stride + offset) / 4] ?? NaN;
+  const halves = new Float16Array(data.buffer);
+  const densityOf = (i: number) =>
+    density.atRest === 0x4400 ? halves[(i * stride + density.offset) / 2]! : at(i, density.offset);
   const { tankOrigin, cellSize, timeStep } = config;
-  const snapshot: ParticleSnapshot = { positions: [], speeds: [], relativeDensity: [] };
+  const snapshot: ParticleSnapshot = { positions: [], speeds: [], relativeDensity: [], ids: [] };
+  const words = new Uint32Array(data.buffer);
   for (let i = 0; i < particleCount; i++) {
     const world = (axis: 0 | 1 | 2) =>
       at(i, offsets.position + axis * 4) * cellSize + tankOrigin[axis];
     snapshot.positions.push([world(0), world(1), world(2)]);
     const v = [0, 4, 8].map((o) => at(i, offsets.velocity + o));
     snapshot.speeds.push((Math.hypot(...v) * cellSize) / timeStep);
-    snapshot.relativeDensity.push(at(i, offsets.density) / 4);
+    snapshot.ids.push(words[(i * stride + offsets.id) / 4]!);
+    snapshot.relativeDensity.push(densityOf(i) / 4);
   }
   return snapshot;
 }
@@ -99,10 +109,10 @@ export async function readFoam({ foam, device, config }: FluidSimulation): Promi
   return positions;
 }
 
-async function readBuffer(
+export async function readBuffer(
   device: GPUDevice,
   buffer: GPUBuffer,
-  size: number,
+  size = buffer.size,
 ): Promise<Float32Array> {
   const staging = device.createBuffer({
     size,

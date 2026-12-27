@@ -115,6 +115,20 @@ button {
   border: 0;
 }
 
+.field select {
+  max-width: 130px;
+  padding: 2px 4px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.performance summary {
+  margin-bottom: 8px;
+}
+
 .actions {
   display: flex;
   gap: 8px;

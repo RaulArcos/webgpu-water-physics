@@ -30,6 +30,12 @@ fn intersectBox(origin: vec3f, direction: vec3f, low: vec3f, high: vec3f) -> Box
 // The solver's copy of a collider, converted from cells to world space.
 fn worldCollider(index: u32) -> Collider {
   var collider = loadCollider(index);
+  if (collider.inverseMass > 0.0) {
+    // Like the water, ahead to the time of the frame and up with the waves of the sea.
+    let slope = vec3f(-collider.lift.z, 0.0, collider.lift.y);
+    collider.center += collider.velocity * frame.ahead + vec3f(0.0, collider.lift.x, 0.0);
+    collider.rotation = turned(collider.rotation, collider.angularVelocity * frame.ahead + slope);
+  }
   collider.center = collider.center * frame.cellSize + frame.tankMin;
   collider.extent *= frame.cellSize;
   collider.radius *= frame.cellSize;

@@ -20,4 +20,5 @@ await runBoatScene({
   waveRhythm: [2.2, 1.85],
   camera: { azimuth: 28, elevation: 24, zoom: 2.4 },
   followBoat: true,
+  detailArea: { width: 9, depth: 7 },
 });

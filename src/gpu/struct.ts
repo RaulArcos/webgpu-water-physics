@@ -10,13 +10,17 @@ const TYPES = {
   u32: { size: 4, align: 4 },
   vec2f: { size: 8, align: 8 },
   vec3f: { size: 12, align: 16 },
+  vec2u: { size: 8, align: 8 },
   vec3u: { size: 12, align: 16 },
+  vec3i: { size: 12, align: 16 },
   vec4f: { size: 16, align: 16 },
+  vec4u: { size: 16, align: 16 },
   mat3x3f: { size: 48, align: 16 },
   mat4x4f: { size: 64, align: 16 },
 } as const;
 
 type FieldType = keyof typeof TYPES;
+const INTEGERS: ReadonlySet<FieldType> = new Set(['u32', 'vec2u', 'vec3u', 'vec3i', 'vec4u']);
 type Fields = Readonly<Record<string, FieldType>>;
 
 export interface StructLayout<F extends Fields = Fields> {
@@ -95,7 +99,8 @@ export class StructArray<F extends Fields> {
       const value = values[key];
       const type = this.layout.fields[key];
       if (value === undefined || type === undefined) continue;
-      const target = type === 'u32' || type === 'vec3u' ? this.#uints : this.#floats;
+      // Negative integers wrap around to the same bits.
+      const target = INTEGERS.has(type) ? this.#uints : this.#floats;
       const offset = (index * this.layout.size + this.layout.offsets[key]) / 4;
       if (typeof value === 'number') target[offset] = value;
       else target.set(value, offset);

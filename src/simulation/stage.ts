@@ -9,22 +9,39 @@ export interface Stage {
   readonly bindings: GPUBindGroup;
 }
 
-/** `buffers` go to group 0 in order. `SimulationParams` is available in every stage. */
+/** `resources` go to group 0 in order. `SimulationParams` is available in every stage. */
 export function createStage(
   device: GPUDevice,
   label: string,
   modules: readonly string[],
-  buffers: readonly GPUBuffer[],
+  resources: readonly (GPUBuffer | GPUTextureView)[],
 ): Stage {
-  const module = device.createShaderModule({
-    label,
-    code: [SimulationParams.wgsl, ...modules].join('\n'),
-  });
-  const pipeline = device.createComputePipeline({ label, layout: 'auto', compute: { module } });
+  return bindStage(device, createStagePipeline(device, label, modules), resources);
+}
+
+/** The first half of `createStage`, for stages that get different buffers every time. */
+export function createStagePipeline(
+  device: GPUDevice,
+  label: string,
+  modules: readonly string[],
+): GPUComputePipeline {
+  const code = [SimulationParams.wgsl, ...modules].join('\n');
+  const module = device.createShaderModule({ label, code });
+  return device.createComputePipeline({ label, layout: 'auto', compute: { module } });
+}
+
+export function bindStage(
+  device: GPUDevice,
+  pipeline: GPUComputePipeline,
+  resources: readonly (GPUBuffer | GPUTextureView)[],
+): Stage {
   const bindings = device.createBindGroup({
-    label,
+    label: pipeline.label,
     layout: pipeline.getBindGroupLayout(0),
-    entries: buffers.map((buffer, binding) => ({ binding, resource: { buffer } })),
+    entries: resources.map((resource, binding) => ({
+      binding,
+      resource: 'mapAsync' in resource ? { buffer: resource } : resource,
+    })),
   });
   return { pipeline, bindings };
 }
@@ -34,4 +51,15 @@ export function runStage(pass: GPUComputePassEncoder, stage: Stage, items = 1): 
   pass.setPipeline(stage.pipeline);
   pass.setBindGroup(0, stage.bindings);
   pass.dispatchWorkgroups(Math.ceil(items / WORKGROUP_SIZE));
+}
+
+/** Runs a stage for as many workgroups as an earlier stage wrote into `workgroups`. */
+export function runStageIndirect(
+  pass: GPUComputePassEncoder,
+  stage: Stage,
+  workgroups: GPUBuffer,
+): void {
+  pass.setPipeline(stage.pipeline);
+  pass.setBindGroup(0, stage.bindings);
+  pass.dispatchWorkgroupsIndirect(workgroups, 0);
 }

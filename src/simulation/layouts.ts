@@ -33,15 +33,25 @@ export const SimulationParams = defineStruct('SimulationParams', {
   streamStrength: 'f32',
   /** How far from the seam the stream is driven. */
   streamReach: 'f32',
-});
-
-export const ParticleLayout = defineStruct('Particle', {
-  position: 'vec3f',
-  /** Particles per cell around this one. */
-  density: 'f32',
-  velocity: 'vec3f',
-  /** Local velocity gradient (the APIC "C" matrix). */
-  affine: 'mat3x3f',
+  /** 1 if the grid is only a window in a larger sea, see sea.ts. */
+  hasSea: 'u32',
+  /** Size of the whole tank in cells. The same as the grid without a sea. */
+  worldSize: 'vec3f',
+  /** Depth of the water at rest, slightly squashed by its own weight. */
+  waterDepth: 'f32',
+  /** Lowest cell of the tank that the grid covers. */
+  windowOrigin: 'vec3i',
+  /** Cells over which the window blends into the sea. */
+  edgeWidth: 'f32',
+  /** Where the window was in the last frame. */
+  previousOrigin: 'vec3i',
+  /** 1 for each side of the window that has sea behind it, or 0 for a wall: -x, -z, +x, +z. */
+  openSides: 'vec4f',
+  previousOpenSides: 'vec4f',
+  /** Depth of the same water if it were not squashed at all. */
+  unsquashedDepth: 'f32',
+  /** The sideways part of gravity, which moves the sea. */
+  tilt: 'vec2f',
 });
 
 /** One patch of foam, droplet of spray or cloud of bubbles. */
@@ -74,16 +84,16 @@ export const ColliderLayout = defineStruct('Collider', {
   /** Momentum added each substep by the user's `force` and `torque`. */
   push: 'vec3f',
   twist: 'vec3f',
+  /** Height of the sea's waves here, then their slope along x and z. */
+  lift: 'vec3f',
 });
 
 export const MAX_COLLIDERS = 16;
 
 /**
  * WGSL for each struct and the functions that copy one from or to a storage array, which has to be
- * called `particles`, `foam` or `colliders`. `store...` needs that array to be writable.
+ * called `foam` or `colliders`. `store...` needs that array to be writable.
  */
-export const particleWgsl = ParticleLayout.wgsl + loadFunction(ParticleLayout, 'particles');
-export const storeParticleWgsl = storeFunction(ParticleLayout, 'particles');
 export const foamWgsl = FoamLayout.wgsl + loadFunction(FoamLayout, 'foam');
 export const storeFoamWgsl = storeFunction(FoamLayout, 'foam');
 export const colliderStructWgsl =

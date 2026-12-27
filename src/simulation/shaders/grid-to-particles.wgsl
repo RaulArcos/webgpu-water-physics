@@ -1,7 +1,7 @@
 // Step 4 of 4: particles read the new velocity back from the grid and move.
 
 @group(0) @binding(0) var<uniform> params: SimulationParams;
-@group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
+@group(0) @binding(1) var<storage, read_write> particles: array<StoredParticle>;
 @group(0) @binding(2) var<storage, read> grid: array<vec4f>;
 @group(0) @binding(3) var<storage, read> colliders: array<Collider, MAX_COLLIDERS>;
 
@@ -25,8 +25,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= params.particleCount) {
     return;
   }
-  var position = particles[id.x].position;
-  let kernel = kernelAt(position);
+  var position = particlePosition(id.x);
+  let fraction = fractionAt(position);
+  let weights = weightsAt(fraction);
+  let nodes = nodesAround(vec3i(floor(position)));
 
   var velocity = vec3f(0.0);
   var affine = mat3x3f();
@@ -34,11 +36,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   for (var z = 0; z < 3; z++) {
     for (var y = 0; y < 3; y++) {
       for (var x = 0; x < 3; x++) {
-        let weight = kernel.weights[x].x * kernel.weights[y].y * kernel.weights[z].z;
-        let toNode = vec3f(vec3i(x, y, z) - 1) - kernel.fraction;
-        let node = nodeAt(kernel.base + vec3i(x, y, z));
-        let value = grid[node.index];
-        let weighted = value.xyz * node.mirror * weight;
+        let weight = weights[x].x * weights[y].y * weights[z].z;
+        let toNode = vec3f(vec3i(x, y, z) - 1) - fraction;
+        let value = grid[nodeIndex(nodes, x, y, z)];
+        let weighted = value.xyz * nodeMirror(nodes, x, y, z) * weight;
         velocity += weighted;
         affine += mat3x3f(weighted * toNode.x, weighted * toNode.y, weighted * toNode.z);
         density += value.w * weight;
@@ -51,7 +52,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Pressure must not react to noise in the measured density, or still water starts to boil. So each
   // particle follows its own density through the flow, and the measurement only corrects the drift.
   let divergence = affine[0].x + affine[1].y + affine[2].z;
-  let advected = particles[id.x].density * clamp(1.0 - divergence, 0.5, 1.5);
+  let advected = particleDensity(id.x) * clamp(1.0 - divergence, 0.5, 1.5);
   density = mix(advected, density, params.densityCorrection);
 
   position += velocity;
@@ -66,7 +67,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let width = f32(params.gridSize.x);
     position.x -= width * floor(position.x / width);
   }
-  position = clamp(position, vec3f(WALL_MARGIN), vec3f(params.gridSize) - WALL_MARGIN);
+  let low = vec3f(params.windowOrigin);
+  let high = low + vec3f(params.gridSize);
+  position = clamp(position, low + WALL_MARGIN, high - WALL_MARGIN);
 
-  storeParticle(id.x, Particle(position, density, velocity, affine));
+  storeParticle(id.x, Particle(position, density, velocity, particles[id.x].id, affine));
 }

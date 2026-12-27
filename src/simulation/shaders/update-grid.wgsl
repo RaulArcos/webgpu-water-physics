@@ -10,19 +10,6 @@
 // Cells per substep. Only reached by stray droplets and very fast colliders.
 const MAX_SPEED = 0.9;
 
-// Pulls water near the pointer ray towards the pointer's velocity.
-fn stir(velocity: vec3f, position: vec3f) -> vec3f {
-  if (params.stirStrength == 0.0) {
-    return velocity;
-  }
-  let offset = position - params.stirOrigin;
-  let fromRay = offset - params.stirDirection * dot(offset, params.stirDirection);
-  let falloff = 1.0 - smoothstep(0.3, 1.0, length(fromRay) / params.stirRadius);
-  // Motion along the ray is left alone, since the pointer says nothing about it.
-  let across = velocity - params.stirDirection * dot(velocity, params.stirDirection);
-  return velocity + (params.stirVelocity - across) * falloff * params.stirStrength;
-}
-
 // Sets the pace of a looped tank around the seam, and calms waves there so that a wake does not come
 // back around. The rest of the tank is left to the physics.
 fn drive(velocity: vec3f, position: vec3f) -> vec3f {
@@ -84,12 +71,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
 
-  let size = params.gridSize;
-  let cell = vec3u(index % size.x, (index / size.x) % size.y, index / (size.x * size.y));
-  let position = vec3f(cell) + 0.5;
+  let position = vec3f(cellAt(index)) + 0.5;
 
   var velocity = momentum / mass + params.gravity;
   velocity = drive(velocity, position);
+  velocity *= 1.0 - edgeDamping(position.xz);
   velocity = stir(velocity, position);
   velocity = collideWithSolids(velocity, position, mass);
   velocity *= min(1.0, MAX_SPEED / max(length(velocity), 1e-6));

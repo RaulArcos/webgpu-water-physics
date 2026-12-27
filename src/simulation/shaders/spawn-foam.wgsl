@@ -3,10 +3,11 @@
 // Follows the idea of Ihmsen et al. (2012): foam comes from water that is both turbulent and fast.
 
 @group(0) @binding(0) var<uniform> params: SimulationParams;
-@group(0) @binding(1) var<storage, read> particles: array<Particle>;
+@group(0) @binding(1) var<storage, read> particles: array<StoredParticle>;
 @group(0) @binding(2) var<storage, read_write> foam: array<FoamParticle>;
 // Total number spawned so far. Its remainder is the next place in the ring.
 @group(0) @binding(3) var<storage, read_write> cursor: atomic<u32>;
+@group(0) @binding(4) var<storage, read_write> list: FoamList;
 
 // Bubbles per second from one particle of the wildest water.
 const SPAWN_RATE = 45.0;
@@ -61,18 +62,22 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
   // The position changes all the time, so it doubles as a random seed.
   let seed = bitcast<vec3u>(particle.position) + vec3u(id.x, 0u, 0u);
-  let count = min(u32(expected + random(seed).x), MAX_PER_FRAME);
+  let count = min(min(u32(expected + random(seed).x), MAX_PER_FRAME), CAPACITY);
   if (count == 0u) {
     return;
   }
 
   let first = atomicAdd(&cursor, count);
   for (var i = 0u; i < count; i++) {
-    let place = random(seed + vec3u(0u, i + 1u, 0u));
+    let offset = random(seed + vec3u(0u, i + 1u, 0u)) - 0.5;
     let luck = random(seed + vec3u(0u, i + 1u, 7u)).x;
-    let offset = place - 0.5;
-    storeFoamParticle((first + i) % arrayLength(&foam), FoamParticle(
-      clamp(particle.position + offset, vec3f(0.0), vec3f(params.gridSize)),
+    let place = (first + i) % CAPACITY;
+    // What still lives there is in the list already.
+    if (foam[place].life <= 0.0) {
+      list.places[list.start + atomicAdd(&list.count, 1u)] = place;
+    }
+    storeFoamParticle(place, FoamParticle(
+      clamp(particle.position + offset, vec3f(0.0), params.worldSize),
       mix(LIFETIME.x, LIFETIME.y, luck * luck * luck),
       particle.velocity + particle.affine * offset,
       particle.density / params.restDensity,

@@ -1,5 +1,6 @@
 import { WaterError } from './errors';
 import type { AppearanceOptions } from './rendering/appearance';
+import type { PerformancePreset } from './performance';
 import type { Quality } from './simulation/config';
 import { createWater, type Water, type WaterOptions } from './water';
 
@@ -98,6 +99,7 @@ export class WebGPUWaterElement extends HTMLElement {
       particles: number('particles'),
       // Unknown names are rejected by createWater.
       quality: text('quality') as Quality | undefined,
+      performance: text('performance') as PerformancePreset | undefined,
       interaction: { stir: interactive, orbit: interactive },
       appearance,
     };

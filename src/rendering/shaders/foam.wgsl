@@ -11,6 +11,9 @@
 @group(0) @binding(2) var surface: texture_2d<f32>;
 @group(0) @binding(3) var lace: texture_2d<f32>;
 @group(0) @binding(4) var laceSampler: sampler;
+@group(0) @binding(5) var<storage, read> list: FoamList;
+@group(0) @binding(6) var seaMap: texture_2d<f32>;
+@group(0) @binding(7) var seaSampler: sampler;
 
 struct FoamVertex {
   @builtin(position) clip: vec4f,
@@ -50,16 +53,17 @@ fn vertexMain(
   @builtin(instance_index) instance: u32,
 ) -> FoamVertex {
   var out: FoamVertex;
-  let bubble = loadFoamParticle(instance);
+  let place = select(instance, list.places[list.start + instance], LIVE_ONLY);
+  let bubble = loadFoamParticle(place);
   if (bubble.life <= 0.0) {
     // Outside the view, so nothing is drawn.
     out.clip = vec4f(2.0, 2.0, 2.0, 1.0);
     return out;
   }
-  let random = fract(vec2f(f32(instance)) * vec2f(0.7548777, 0.5698403));
+  let random = fract(vec2f(f32(place)) * vec2f(0.7548777, 0.5698403));
   let isSpray = bubble.wetness < SPRAY_WETNESS;
   out.corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-  out.center = bubble.position * frame.cellSize + frame.tankMin;
+  out.center = drawnPosition(bubble.position, bubble.velocity);
   let viewCenter = (frame.view * vec4f(out.center, 1.0)).xyz;
   out.distance = -viewCenter.z;
   out.freshness = min(1.0, bubble.life / FADE_TIME);
@@ -92,7 +96,7 @@ fn laceAt(in: FoamVertex, offset: vec3f, front: f32) -> f32 {
 @fragment
 fn fragmentMain(in: FoamVertex) -> @location(0) vec4f {
   let pixel = in.clip.xy * downscale;
-  let front = textureLoad(surface, vec2i(pixel), 0).x;
+  let front = surfaceDepth(pixel);
   if (in.isSpray == 1u) {
     let spray = sprayDensity(in, front) * in.strength;
     return vec4f(0.0, 0.0, spray, spray * in.distance);

@@ -15,23 +15,24 @@ const REFLECTANCE_AT_NORMAL = 0.02;
 const LACE_MEAN = 0.62;
 const FOAM_COLOR = vec3f(0.93, 0.96, 0.98);
 
-fn surfaceOffset(pixel: vec2i) -> vec4f {
-  let depth = textureLoad(surface, pixel, 0).x;
-  return vec4f(cameraRay(vec2f(pixel) + 0.5) * depth, depth);
+fn surfaceOffset(position: vec2f) -> vec4f {
+  let depth = surfaceDepth(position);
+  return vec4f(cameraRay(position) * depth, depth);
 }
 
 // Slope from the neighbour with the most similar depth, so normals do not bleed across edges.
-fn surfaceSlope(center: vec4f, pixel: vec2i, step: vec2i) -> vec3f {
-  let before = surfaceOffset(pixel - step);
-  let after = surfaceOffset(pixel + step);
+fn surfaceSlope(center: vec4f, position: vec2f, step: vec2f) -> vec3f {
+  let before = surfaceOffset(position - step);
+  let after = surfaceOffset(position + step);
   let useAfter = after.w > 0.0 &&
     (before.w == 0.0 || abs(after.w - center.w) < abs(before.w - center.w));
   return select(center.xyz - before.xyz, after.xyz - center.xyz, useAfter);
 }
 
-fn surfaceNormal(pixel: vec2i, center: vec4f) -> vec3f {
-  let right = surfaceSlope(center, pixel, vec2i(1, 0));
-  let down = surfaceSlope(center, pixel, vec2i(0, 1));
+fn surfaceNormal(position: vec2f, center: vec4f) -> vec3f {
+  let step = frame.resolution / vec2f(textureDimensions(surface));
+  let right = surfaceSlope(center, position, vec2f(step.x, 0.0));
+  let down = surfaceSlope(center, position, vec2f(0.0, step.y));
   return normalize(cross(down, right));
 }
 
@@ -85,15 +86,30 @@ fn shadeFoam(uv: vec2f, distance: f32, rayLength: f32, normal: vec3f) -> vec4f {
   return vec4f(FOAM_COLOR * light, 1.0) * cover;
 }
 
+// Metres of water along a ray that enters it at `point`.
+fn waterBehind(uv: vec2f, point: vec3f, direction: vec3f) -> f32 {
+  let drawn = textureSampleLevel(thickness, linearSampler, uv, 0.0).x;
+  if (frame.seaDepth == 0.0) {
+    return drawn;
+  }
+  // The sea is not made of particles that could be added up. But it is full of water up to its surface,
+  // so only spray above that needs the sum.
+  let place = (point.xz - frame.tankMin.xz) / (frame.tankMax.xz - frame.tankMin.xz);
+  let top = textureSampleLevel(caustics, linearSampler, place, 0.0).g;
+  let isSpray = smoothstep(0.5, 1.5, (point.y - frame.tankMin.y - top) / frame.cellSize);
+  let toWall = intersectBox(point, direction, frame.tankMin, frame.tankMax).far;
+  return mix(max(toWall, 0.0), drawn, isSpray);
+}
+
 fn shadeWater(uv: vec2f, direction: vec3f, distance: f32, normal: vec3f) -> vec4f {
   let point = frame.cameraPosition + direction * distance;
-  let amount = textureSampleLevel(thickness, linearSampler, uv, 0.0).x;
 
   let facing = clamp(dot(normal, -direction), 0.0, 1.0);
   let fresnel = REFLECTANCE_AT_NORMAL + (1.0 - REFLECTANCE_AT_NORMAL) * pow(1.0 - facing, 5.0);
   let reflected = environment(reflect(direction, normal));
 
   let refracted = refract(direction, normal, AIR_TO_WATER);
+  let amount = waterBehind(uv, point, refracted);
   let behind = traceScene(point, refracted, distance);
   let path = min(amount, behind.distance);
   let transmittance = exp(-frame.absorption * path);
@@ -121,17 +137,16 @@ fn encodeSrgb(linear: vec3f) -> vec3f {
 
 @fragment
 fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
-  let pixel = vec2i(position.xy);
   let ray = cameraRay(position.xy);
   let direction = normalize(ray);
 
   let scene = traceScene(frame.cameraPosition, direction, 0.0);
   var color = scene.color;
-  let waterDistance = textureLoad(surface, pixel, 0).x * length(ray);
+  let waterDistance = surfaceDepth(position.xy) * length(ray);
   var normal = vec3f(0.0);
   if (waterDistance > 0.0 && waterDistance < scene.distance) {
     let point = frame.cameraPosition + direction * waterDistance;
-    normal = flattenAgainstWalls(surfaceNormal(pixel, surfaceOffset(pixel)), point);
+    normal = flattenAgainstWalls(surfaceNormal(position.xy, surfaceOffset(position.xy)), point);
     let water = shadeWater(position.xy / frame.resolution, direction, waterDistance, normal);
     color = over(water, scene.color);
   }

@@ -1,4 +1,4 @@
-import { createWater, type Water, type WaterOptions } from 'webgpu-water-physics';
+import { createWater, type DetailArea, type Water, type WaterOptions } from 'webgpu-water-physics';
 import { checkSpeed, isPhone, startingParticles } from './device-speed';
 import { Panel, type Settings } from './panel';
 import { showError } from './show-error';
@@ -14,7 +14,9 @@ export interface Demo {
   /** Particles to start with. Phones and slow devices get fewer, and the panel can change it. */
   particles: number;
   /** Called for every new simulation, so each one gets its own colliders and emitters. */
-  options: (particles: number) => WaterOptions;
+  options: (particles: number, detailArea: DetailArea | undefined) => WaterOptions;
+  /** Offers to use particles in only this part of the tank. Phones start with that. */
+  detailArea?: DetailArea;
   onStart?: (water: Water) => void;
 }
 
@@ -24,13 +26,15 @@ export async function runDemo(demo: Demo): Promise<void> {
   let water: Water | null = null;
   /** Once someone picks a particle count, it is theirs. */
   let isPicked = false;
+  const { detailArea } = demo;
 
   const start = async (settings: Settings) => {
     water?.destroy();
     water = null;
     water = await createWater(canvas, {
-      ...demo.options(settings.particles),
+      ...demo.options(settings.particles, settings.performance.detailArea ? detailArea : undefined),
       particles: settings.particles,
+      performance: settings.performance.options,
       ...(isPhone && PHONE_OPTIONS),
       onError: showError,
     });
@@ -60,13 +64,17 @@ export async function runDemo(demo: Demo): Promise<void> {
       clarity: 1.8,
       foam: 1,
       color: '#5aa9b8',
+      performance: {
+        options: { preset: isPhone ? 'speed' : 'quality' },
+        ...(detailArea && { detailArea: isPhone }),
+      },
     },
     {
       onRestart: () => water?.reset(),
       onChange: (settings, key) => {
         if (key === 'particles') isPicked = true;
         if (key === null) isPicked = false;
-        if (key === 'particles' || key === null) void restart();
+        if (key === 'particles' || key === 'performance' || key === null) void restart();
         else if (water) applyLive(water, settings);
       },
     },

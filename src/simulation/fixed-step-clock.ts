@@ -12,6 +12,11 @@ export class FixedStepClock {
     readonly maxFrameSeconds: number,
   ) {}
 
+  /** Time that is left over since the last substep, as a share of one. */
+  get ahead(): number {
+    return this.#remainder / this.timeStep;
+  }
+
   advance(elapsed: number): number {
     const available = Math.min(Math.max(elapsed, 0), this.maxFrameSeconds) + this.#remainder;
     const steps = Math.floor(available / this.timeStep);

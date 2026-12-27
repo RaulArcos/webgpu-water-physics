@@ -40,7 +40,29 @@ A frame runs as many substeps as fit in the elapsed time (`FixedStepClock`).
 1. **`move-foam.wgsl`**: how much water is around a particle decides what it is. In the air it flies, in the water it rises, and at the surface it drifts with the flow. That is what gathers foam into streaks.
 2. **`spawn-foam.wgsl`**: water at the surface that is fast and turbulent gives off new ones. Turbulence is a speed difference in m/s, so the amount does not depend much on the particle count.
 
-They are stored in a ring of at most 262,144, where new ones replace the oldest. With `appearance.foam` at 0, neither the stages nor the foam pass run.
+They are stored in a ring of `maxFoam`, where new ones replace the oldest. With `liveFoamOnly`, a list of those alive decides how much both the stages and the renderer do, through indirect dispatches and draws. With `appearance.foam` at 0, neither the stages nor the foam pass run.
+
+## Making it faster
+
+`performance.ts` holds every option and the presets. Each one works alone, and none is needed for the water to be right.
+
+- **Sorting** (`particle-sorter.ts`): a counting sort with a prefix sum, every few frames. Particles that are close in the water become close in memory. The key is half a cell, not a whole one. With whole cells, neighbouring invocations add to the same nodes at the same time, and waiting for each other costs more than the sorting gains. Fresh water is already in order, so sorting only pays off once it has mixed. Sorted particles are recycled by `id`, because their place no longer tells their age.
+- **Particle formats** (`particle-format.ts`): shaders go through `particlePosition` and similar functions, so they do not know whether particles take 80 or 48 bytes.
+- **Step length** (`config.ts`): follows from the speed of sound, which follows from the deepest water expected.
+- **Surface list** (`find-surface.wgsl`): particles with full cells on all sides are left out of the depth pass. Thickness still needs all of them.
+- **Smooth motion**: `FixedStepClock.ahead` is the time not simulated yet. Shaders move what they draw by velocity times that.
+- **Automatic resolution** (`resolution-governor.ts`): goes back up if fewer pixels did not help.
+
+## The sea around the particles
+
+With `detailArea`, `config.gridSize` is a window that moves through a larger tank (`config.worldSize`).
+
+- The grid wraps around in memory (`storedCell` in `window.wgsl`), so moving the window copies nothing. Particles that fall off the back come in at the front as still water.
+- Around it, `sea.ts` solves the linear shallow water equations with one height per cell of the tank.
+- Towards the open sides of the window, the particles count less and the sea counts more (`particleShare`). The sea takes over the height and flow that the particles give up, so waves carry on. Where the window touches the tank, its side is a wall.
+- This goes one way. Waves of the sea lift and tilt the particles when drawn (`seaMap`), but the solver does not feel them.
+- `squashedDepth` tells how high the particles stand under their own weight, so both surfaces meet.
+- Solids are pushed by the particles inside the window and by a buoyancy formula outside it, blended at the edge.
 
 ### Decisions worth knowing
 
@@ -83,4 +105,5 @@ The floor and colliders are not meshes. `scene.wgsl` traces them analytically, s
 - Floating depth is within about 10% of the solid's height. Solids thinner than a few cells are unreliable.
 - Only what is on screen is reconstructed, so water hidden behind other water is not refracted.
 - Fine spray can look streaky, because the smoothing filter runs horizontally and then vertically.
-- Writing particles to the grid takes about 80% of the solver's time, because of the atomic adds. Sorting particles by cell made a step about 1.5 times faster in a test. Merging the writes of neighbouring particles should help more.
+- In the sea around a `detailArea`, all waves travel at the same speed. Short ones are too fast.
+- Writing particles to the grid is still the slowest stage, because of the atomic adds. Merging the writes of neighbouring particles in private memory did not make it faster.

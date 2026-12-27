@@ -1,4 +1,11 @@
-import type { CameraOptions, SphereCollider, TankSize, Vec3, Water } from 'webgpu-water-physics';
+import type {
+  CameraOptions,
+  DetailArea,
+  SphereCollider,
+  TankSize,
+  Vec3,
+  Water,
+} from 'webgpu-water-physics';
 import { runDemo } from '../shared/run-demo';
 import { BOATS, createBoat } from './boats';
 import { holdBuoy } from './buoy';
@@ -18,6 +25,8 @@ export interface BoatScene {
   /** See `Waves`. */
   waveRhythm: readonly [along: number, across: number];
   camera: CameraOptions;
+  /** Offers to use particles only around the boat. */
+  detailArea?: DetailArea;
   /** Keep the camera on the boat instead of on the middle of the tank. */
   followBoat?: boolean;
 }
@@ -51,14 +60,21 @@ export async function runBoatScene(scene: BoatScene): Promise<void> {
 
   await runDemo({
     particles: scene.particles,
-    options: (particles) => {
-      const size = seaSize(scene, particles);
+    ...(scene.detailArea && { detailArea: scene.detailArea }),
+    options: (particles, detailArea) => {
+      const { width: detailWidth, depth: detailDepth } = detailArea ?? scene.tank;
+      const share = filledShare(detailWidth * detailDepth * waterDepth, particles);
+      // The sea around a detail area costs so little that it never has to shrink.
+      const size = detailArea ? 1 : share;
       const { width, height, depth } = scene.tank;
       const { camera } = scene;
       const { zoom = 1 } = camera;
       return {
         tank: { width: width * size, height, depth: depth * size },
         fill: waterDepth / height,
+        ...(detailArea && {
+          detailArea: { width: detailWidth * share, depth: detailDepth * share },
+        }),
         // Keep the boat about as large on the screen.
         camera: { ...camera, zoom: Math.max(zoom * size, Math.min(zoom, SMALL_SEA_ZOOM)) },
       };
@@ -98,16 +114,17 @@ export async function runBoatScene(scene: BoatScene): Promise<void> {
         helm.update(elapsed);
         waves.update(water, elapsed);
         buoys.forEach((buoy, i) => holdBuoy(buoy, anchors[i]!, boat));
+        const [x, , z] = boat.position;
+        water.detailCenter = [x, z];
         if (scene.followBoat) follow(water, boat.position, elapsed);
       });
     },
   });
 }
 
-/** Share of the full length and depth of the sea that `particles` can fill, up to 1. */
-function seaSize({ tank, waterDepth }: BoatScene, particles: number): number {
-  const needed = (tank.width * tank.depth * waterDepth) / MAX_SPACING ** 3;
-  return Math.min(Math.sqrt(particles / needed), 1);
+/** Share of the length and depth of `volume` that `particles` can fill, up to 1. */
+function filledShare(volume: number, particles: number): number {
+  return Math.min(Math.sqrt((particles * MAX_SPACING ** 3) / volume), 1);
 }
 
 function follow({ camera }: Water, [boatX, , boatZ]: Vec3, elapsed: number): void {

@@ -17,6 +17,8 @@ interface Slot {
   readonly startRotation: Quaternion;
   force: Vec3;
   torque: Vec3;
+  /** How far the waves of the sea raise it, in metres. The GPU keeps `position` without that. */
+  lift: number;
   /** Whether the GPU still needs a zero velocity for a solid that stopped moving. */
   moving: boolean;
 }
@@ -83,6 +85,7 @@ export class ColliderSet {
         startRotation: rotation,
         force: collider.force ?? NONE,
         torque: collider.torque ?? NONE,
+        lift: 0,
         moving: false,
       };
       this.#upload(index, [0, 0, 0], [0, 0, 0]);
@@ -101,6 +104,7 @@ export class ColliderSet {
       if (slot?.collider.density === undefined) return;
       slot.collider.position = slot.position = slot.startPosition;
       slot.collider.rotation = slot.rotation = slot.startRotation;
+      slot.lift = 0;
       this.#upload(index, [0, 0, 0], [0, 0, 0]);
     });
   }
@@ -182,7 +186,8 @@ export class ColliderSet {
     if (!slot) return;
     this.#revision++;
 
-    const { collider, position, rotation } = slot;
+    const { collider, rotation } = slot;
+    const position = subtract(slot.position, [0, slot.lift, 0]);
     const { cellSize, timeStep, tankOrigin } = this.#config;
     const extent = scale(colliderExtent(collider), 1 / cellSize);
     const body = massProperties(collider);
@@ -214,10 +219,11 @@ export class ColliderSet {
       if (slot.collider.position !== slot.position) return;
       const start = (index * size) / 4;
       const at = (offset: number) => data[start + offset / 4]!;
-      const { center, rotation } = offsets;
+      const { center, rotation, lift } = offsets;
+      slot.lift = at(lift) * cellSize;
       slot.collider.position = slot.position = [
         at(center) * cellSize + tankOrigin[0],
-        at(center + 4) * cellSize + tankOrigin[1],
+        at(center + 4) * cellSize + tankOrigin[1] + slot.lift,
         at(center + 8) * cellSize + tankOrigin[2],
       ];
       slot.collider.rotation = slot.rotation = [

@@ -1,8 +1,5 @@
 // Draws each particle as a camera-facing quad that the fragment stage treats as a sphere.
 
-@group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var<storage, read> particles: array<Particle>;
-
 struct QuadVertex {
   @builtin(position) clip: vec4f,
   // -1 to 1 across the quad.
@@ -22,10 +19,11 @@ fn vertexMain(
   @builtin(vertex_index) vertex: u32,
   @builtin(instance_index) instance: u32,
 ) -> QuadVertex {
+  let index = drawnParticle(instance);
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-  let world = particles[instance].position * frame.cellSize + frame.tankMin;
+  let world = drawnPosition(particlePosition(index), particleVelocity(index));
   let center = (frame.view * vec4f(world, 1.0)).xyz;
-  let crowding = smoothstep(0.3, 0.8, particles[instance].density / PARTICLES_PER_CELL);
+  let crowding = smoothstep(0.3, 0.8, particleDensity(index) / PARTICLES_PER_CELL);
   let radius = radiusScale * frame.particleRadius * mix(DROPLET_SCALE, 1.0, crowding);
   let clip = frame.projection * vec4f(center + vec3f(corner * radius, 0.0), 1.0);
   return QuadVertex(clip, corner, center, radius);

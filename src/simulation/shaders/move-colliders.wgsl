@@ -51,14 +51,6 @@ fn reach(collider: Collider) -> vec3f {
     abs(rotate(collider.rotation, vec3f(0.0, 0.0, collider.extent.z)));
 }
 
-fn turn(rotation: vec4f, spin: vec3f) -> vec4f {
-  let change = vec4f(
-    rotation.w * spin + cross(spin, rotation.xyz),
-    -dot(spin, rotation.xyz),
-  );
-  return normalize(rotation + 0.5 * change);
-}
-
 @compute @workgroup_size(MAX_COLLIDERS)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let index = id.x;
@@ -66,8 +58,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (collider.shape == SHAPE_NONE || collider.inverseMass == 0.0) {
     return;
   }
-  let force = takeForce(index);
-  let torque = collider.radius * takeTorque(index);
+  // At the edge of the window, particles press on one side only. Take just the lift from them there.
+  let balance = saturate(1.0 - 2.0 * shareAtSea(collider.center.xz, collider.radius));
+  let force = takeForce(index) * vec3f(balance, 1.0, balance);
+  let torque = collider.radius * takeTorque(index) * balance;
 
   collider.velocity += (force + collider.push) * collider.inverseMass + params.gravity;
   let localTorque = unrotate(
@@ -79,9 +73,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   collider.velocity = clamp(collider.velocity, vec3f(-0.5), vec3f(0.5));
 
   collider.center += collider.velocity;
-  collider.rotation = turn(collider.rotation, collider.angularVelocity);
+  collider.rotation = turned(collider.rotation, collider.angularVelocity);
 
-  let size = vec3f(params.gridSize);
+  let size = params.worldSize;
   let margin = min(reach(collider), 0.5 * size);
   let inside = clamp(collider.center, margin, size - margin);
   let hit = inside != collider.center;

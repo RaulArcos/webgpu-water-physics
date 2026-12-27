@@ -51,20 +51,26 @@ export function bindResources(
   });
 }
 
-export interface DrawOptions {
+export interface Draw {
   readonly pipeline: GPURenderPipeline;
   readonly bindings: GPUBindGroup;
-  readonly target: GPUTextureView;
-  readonly depth?: GPUTextureView;
-  /** Number of quads, or omit for a fullscreen pass. */
-  readonly quads?: number;
+  /** Number of quads, or a buffer that starts with draw arguments. Omit for a fullscreen pass. */
+  readonly quads?: number | GPUBuffer;
 }
 
-/** Records one render pass that clears its target and makes a single draw call. */
-export function drawPass(encoder: GPUCommandEncoder, options: DrawOptions): void {
-  const { pipeline, bindings, target, depth, quads } = options;
+export interface PassTargets {
+  readonly target: GPUTextureView;
+  readonly depth?: GPUTextureView;
+}
+
+/** Records one render pass that clears its target. */
+export function drawPass(
+  encoder: GPUCommandEncoder,
+  { target, depth }: PassTargets,
+  ...draws: readonly Draw[]
+): void {
   const pass = encoder.beginRenderPass({
-    label: pipeline.label,
+    label: draws[0]?.pipeline.label,
     colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store' }],
     ...(depth && {
       depthStencilAttachment: {
@@ -75,10 +81,13 @@ export function drawPass(encoder: GPUCommandEncoder, options: DrawOptions): void
       },
     }),
   });
-  pass.setPipeline(pipeline);
-  pass.setBindGroup(0, bindings);
-  if (quads === undefined) pass.draw(3);
-  else pass.draw(4, quads);
+  for (const { pipeline, bindings, quads } of draws) {
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindings);
+    if (quads === undefined) pass.draw(3);
+    else if (typeof quads === 'number') pass.draw(4, quads);
+    else pass.drawIndirect(quads, 0);
+  }
   pass.end();
 }
 

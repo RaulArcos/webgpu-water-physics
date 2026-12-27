@@ -1,8 +1,5 @@
 // Looks straight down and records the height of the water, in metres above the floor.
 
-@group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var<storage, read> particles: array<Particle>;
-
 struct HeightVertex {
   @builtin(position) clip: vec4f,
   @location(0) corner: vec2f,
@@ -15,9 +12,11 @@ fn vertexMain(
   @builtin(instance_index) instance: u32,
 ) -> HeightVertex {
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-  let center = particles[instance].position * frame.cellSize;
+  let index = drawnParticle(instance);
+  let center = drawnPosition(particlePosition(index), particleVelocity(index)) - frame.tankMin;
   // Spray would show up as spikes, so only water that belongs to a body counts.
-  let radius = select(0.0, frame.particleRadius, particles[instance].density > 0.6 * PARTICLES_PER_CELL);
+  let isBody = particleDensity(index) > 0.6 * PARTICLES_PER_CELL;
+  let radius = select(0.0, frame.particleRadius, isBody);
   let size = frame.tankMax - frame.tankMin;
   let uv = (center.xz + corner * radius) / size.xz;
   // Higher water is nearer, so the depth test keeps the top layer.

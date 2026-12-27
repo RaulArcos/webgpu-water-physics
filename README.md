@@ -9,7 +9,7 @@ Particle-based water for the browser. MLS-MPM on WebGPU compute shaders, written
 
 These are the `boat` and `stream` demos at their default particle counts, about 200,000, rendered at full speed. A slower GPU shows them in slow motion.
 
-No runtime dependencies, about 34 kB gzipped.
+No runtime dependencies, about 50 kB gzipped.
 
 ## Use it
 
@@ -35,6 +35,7 @@ It is not on npm yet. For now, clone the repo, run `npm install && npm run build
 | `particles`                                |               | Starting particle count. Replaces `quality` |
 | `viscosity`                                | `0.000001`    | m²/s. Honey is about `0.005`                |
 | `water-color`, `floor-color`, `background` |               | Hex colors. `floor-color="none"` hides it   |
+| `performance`                              | `quality`     | `quality`, `balanced` or `speed`            |
 | `interactive`                              | `true`        | `false` turns off dragging                  |
 
 Attributes are read once, when the element is added to the page.
@@ -116,19 +117,66 @@ All options are documented in [`src/water.ts`](src/water.ts).
 
 More particles means a finer grid, smaller waves and a slower simulation. Set the count with `particles`, or pick a `quality`. The demos have a slider for it, next to the frame rate and GPU name.
 
-On a Radeon 780M, an integrated laptop GPU:
+GPU time per frame of the `boat-big` sea on a Radeon 780M, an integrated laptop GPU, at 1280 × 800 once the water has mixed:
 
-| Particles         | Frame rate | Speed            |
-| ----------------- | ---------- | ---------------- |
-| 20,000            | 165 fps    | Real time        |
-| 95,000, splashing | 48 fps     | 76% of real time |
-| 175,000, waves    | 62 fps     | 82% of real time |
+| Setup                                 | Particles | GPU time |
+| ------------------------------------- | --------- | -------- |
+| `quality`                             | 425,000   | 19 ms    |
+| `speed`                               | 425,000   | 10 ms    |
+| `speed`, particles only near the boat | 94,000    | 4 ms     |
 
-If a GPU cannot keep up, the water moves in slow motion instead of freezing the page. On phones, start with `quality: 'low'` or about 60,000 particles, `pixelRatio: 1.25` and `realTimeFps: 28`. The last one lets the water keep its real speed at 30 fps. On laptops with two GPUs, the browser decides which one runs the page. In Windows you can change that under Settings > System > Display > Graphics.
+### Make it faster
+
+`performance` takes a preset, your own options, or a preset with some options changed:
+
+```ts
+await createWater(canvas, { performance: 'speed' });
+await createWater(canvas, { performance: { preset: 'speed', surfaceScale: 1 } });
+```
+
+| Option                  | `quality` | `balanced` | `speed`   |                                                              |
+| ----------------------- | --------- | ---------- | --------- | ------------------------------------------------------------ |
+| `stepSize`              | `0.5`     | `0.6`      | `0.65`    | Length of a physics step. Longer is faster, 0.7 is the limit |
+| `maxWaterDepth`         | `'tank'`  | `'tank'`   | `'water'` | Deepest water to expect, or a number of metres               |
+| `compactParticles`      | `false`   | `true`     | `true`    | 48 bytes per particle instead of 80                          |
+| `maxFoam`               | 262,144   | 262,144    | 32,768    | Most foam particles                                          |
+| `liveFoamOnly`          | `true`    | `true`     | `true`    | Skip foam slots that are empty                               |
+| `sortInterval` *        | `16`      | `16`       | `16`      | Frames between sorting particles by position. 0 is never     |
+| `skipHiddenParticles` * | `true`    | `true`     | `true`    | Do not draw particles deep inside the water                  |
+| `smoothMotion` *        | `true`    | `true`     | `true`    | Slide everything between physics steps                       |
+| `surfaceScale` *        | `1`       | `1`        | `0.5`     | Resolution of the water surface, 0.25 to 1                   |
+| `causticsInterval` *    | `1`       | `2`        | `2`       | Frames between updates of the light on the floor             |
+| `targetFps` *           | `0`       | `0`        | `30`      | Lower the resolution when the frame rate is below this       |
+| `minPixelRatio` *       | `0.75`    | `0.75`     | `0.75`    | Lowest resolution `targetFps` may use                        |
+
+Those with a * can change while it runs, with `water.setPerformance({ surfaceScale: 0.5 })`. The others need a new `createWater`. `water.performance` tells you what is in use.
+
+With `maxWaterDepth: 'water'`, water that piles up much deeper than it started gets squashed. Leave it at `'tank'` for dam breaks and waterfalls.
+
+### Large seas
+
+`detailArea` uses particles for only a part of the tank. The rest is a flat wave surface that costs almost nothing. Move the area to follow something:
+
+```ts
+const water = await createWater(canvas, {
+  tank: { width: 24, height: 1, depth: 14 },
+  detailArea: { width: 9, depth: 7 },
+  particles: 95_000,
+});
+water.onFrame(() => {
+  water.detailCenter = [boat.position[0], boat.position[2]];
+});
+```
+
+All particles go into the area, so the same count gives finer water, or fewer give the same water. Waves and wakes carry on outside it and things still float there, but splashes and foam only start inside. Waves from the sea lift the detailed water without pushing it.
+
+You can try every option in the demos, under Performance in the panel.
+
+If a GPU cannot keep up, the water moves in slow motion instead of freezing the page. On phones, start with `performance: 'speed'`, `quality: 'low'` or about 60,000 particles, `pixelRatio: 1.25` and `realTimeFps: 28`. The last one lets the water keep its real speed at 30 fps. On laptops with two GPUs, the browser decides which one runs the page. In Windows you can change that under Settings > System > Display > Graphics.
 
 Needs a browser with WebGPU, on HTTPS or localhost.
 
-If the water is missing or does not move on some device, open the `gpu-check` demo there. It tests the solver step by step and prints a report to paste into an issue.
+If the water is missing or does not move on some device, open the `gpu-check` demo there. It tests the solver step by step, times the presets and prints a report to paste into an issue.
 
 ## Work on it
 

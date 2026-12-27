@@ -1,5 +1,6 @@
 import type { FluidSimulation } from '../simulation/fluid-simulation';
-import { bindResources, createPassPipeline, drawPass, TextureSet } from './pipelines';
+import type { ParticleInputs } from './particle-inputs';
+import { bindResources, createPassPipeline, drawPass, TextureSet, type Draw } from './pipelines';
 import blurHeightWgsl from './shaders/blur-height.wgsl?raw';
 import causticsWgsl from './shaders/caustics.wgsl?raw';
 import fullscreenWgsl from './shaders/fullscreen.wgsl?raw';
@@ -15,23 +16,23 @@ export class Caustics {
   /** Seen from above: brightness in red, water height in metres in green. */
   readonly output: GPUTextureView;
 
-  readonly #simulation: FluidSimulation;
   readonly #textures: TextureSet;
-  readonly #draws: ((encoder: GPUCommandEncoder) => void)[];
+  readonly #drawHeights: (encoder: GPUCommandEncoder, quads: number | GPUBuffer) => void;
+  readonly #passes: ((encoder: GPUCommandEncoder) => void)[];
 
-  /** `particleModules` are the WGSL declarations needed to read `frame` and `particles`. */
+  /** `sea` draws the height of the water where there are no particles. */
   constructor(
     simulation: FluidSimulation,
     frameBuffer: GPUBuffer,
     frameWgsl: string,
-    particleModules: readonly string[],
+    particles: ParticleInputs,
+    sea: Draw | null,
   ) {
     const { device, config } = simulation;
-    this.#simulation = simulation;
     this.#textures = new TextureSet(
       device,
-      config.gridSize[0] * PIXELS_PER_CELL,
-      config.gridSize[2] * PIXELS_PER_CELL,
+      config.worldSize[0] * PIXELS_PER_CELL,
+      config.worldSize[2] * PIXELS_PER_CELL,
     );
     const height = this.#textures.createView('surface height', HEIGHT_FORMAT);
     const scratch = this.#textures.createView('surface height scratch', HEIGHT_FORMAT);
@@ -40,7 +41,7 @@ export class Caustics {
 
     const heightPipeline = createPassPipeline(device, {
       label: 'surface height',
-      code: [frameWgsl, ...particleModules, surfaceHeightWgsl],
+      code: [...particles.modules, surfaceHeightWgsl],
       geometry: 'quads',
       target: { format: HEIGHT_FORMAT },
       depthFormat: DEPTH_FORMAT,
@@ -63,33 +64,30 @@ export class Caustics {
     });
 
     const frame = { buffer: frameBuffer };
-    const particles = { buffer: simulation.particleBuffer };
-    const heightBindings = bindResources(device, heightPipeline, [frame, particles]);
+    const heightBindings = bindResources(device, heightPipeline, particles.resources);
     const fullscreen = (
       pipeline: GPURenderPipeline,
       inputs: GPUBindingResource[],
       target: GPUTextureView,
     ) => {
       const bindings = bindResources(device, pipeline, inputs);
-      return (encoder: GPUCommandEncoder) => drawPass(encoder, { pipeline, bindings, target });
+      return (encoder: GPUCommandEncoder) => drawPass(encoder, { target }, { pipeline, bindings });
     };
-    this.#draws = [
-      (encoder) =>
-        drawPass(encoder, {
-          pipeline: heightPipeline,
-          bindings: heightBindings,
-          target: height,
-          depth,
-          quads: this.#simulation.particleCount,
-        }),
+    this.#drawHeights = (encoder, quads) => {
+      const draw = { pipeline: heightPipeline, bindings: heightBindings, quads };
+      drawPass(encoder, { target: height, depth }, draw, ...(sea ? [sea] : []));
+    };
+    this.#passes = [
       fullscreen(blurHorizontal, [height], scratch),
       fullscreen(blurVertical, [scratch], height),
       fullscreen(causticsPipeline, [frame, height], this.output),
     ];
   }
 
-  render(encoder: GPUCommandEncoder): void {
-    for (const draw of this.#draws) draw(encoder);
+  /** `quads` are the particles to draw. */
+  render(encoder: GPUCommandEncoder, quads: number | GPUBuffer): void {
+    this.#drawHeights(encoder, quads);
+    for (const pass of this.#passes) pass(encoder);
   }
 
   destroy(): void {

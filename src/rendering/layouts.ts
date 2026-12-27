@@ -26,4 +26,13 @@ export const FrameLayout = defineStruct('Frame', {
   resolution: 'vec2f',
   /** Multiplies how much of the water the foam covers. */
   foamAmount: 'f32',
+  /** Substeps between the state of the solver and the time of the frame. */
+  ahead: 'f32',
+  /** Whether instances are entries of `SurfaceParticles`, or particles themselves. */
+  usesSurfaceList: 'u32',
+  /** Metres of water in a sea at rest, or 0 without a sea. */
+  seaDepth: 'f32',
+  /** The part of the floor that has particles, along x and z. */
+  windowMin: 'vec2f',
+  windowMax: 'vec2f',
 });

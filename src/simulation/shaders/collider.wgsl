@@ -23,6 +23,15 @@ fn unrotate(rotation: vec4f, v: vec3f) -> vec3f {
   return rotate(vec4f(-rotation.xyz, rotation.w), v);
 }
 
+// `rotation`, then turned by a small angle around `by`.
+fn turned(rotation: vec4f, by: vec3f) -> vec4f {
+  let change = vec4f(
+    rotation.w * by + cross(by, rotation.xyz),
+    -dot(by, rotation.xyz),
+  );
+  return normalize(rotation + 0.5 * change);
+}
+
 fn colliderVelocityAt(collider: Collider, point: vec3f) -> vec3f {
   return collider.velocity + cross(collider.angularVelocity, point - collider.center);
 }

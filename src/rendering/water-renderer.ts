@@ -1,7 +1,7 @@
 import { StructArray } from '../gpu/struct';
-import { PARTICLES_PER_CELL } from '../simulation/config';
+import type { LivePerformanceOptions } from '../performance';
 import type { FluidSimulation } from '../simulation/fluid-simulation';
-import { colliderStructWgsl, MAX_COLLIDERS, ParticleLayout } from '../simulation/layouts';
+import { colliderStructWgsl, MAX_COLLIDERS } from '../simulation/layouts';
 import colliderWgsl from '../simulation/shaders/collider.wgsl?raw';
 import type { ResolvedAppearance } from './appearance';
 import { Caustics } from './caustics';
@@ -9,7 +9,9 @@ import { parseColor } from './color';
 import { FOAM_DOWNSCALE, FOAM_FORMAT, FoamPass } from './foam-pass';
 import { FrameLayout } from './layouts';
 import type { CameraFrame } from './orbit-camera';
-import { bindResources, createPassPipeline, drawPass, TextureSet } from './pipelines';
+import { createParticleInputs, type ParticleInputs, type SeaInputs } from './particle-inputs';
+import { bindResources, createPassPipeline, drawPass, TextureSet, type Draw } from './pipelines';
+import { createSeaDraw } from './sea-surface';
 import boatWgsl from './shaders/boat.wgsl?raw';
 import cameraRayWgsl from './shaders/camera-ray.wgsl?raw';
 import compositeWgsl from './shaders/composite.wgsl?raw';
@@ -19,6 +21,7 @@ import particleQuadWgsl from './shaders/particle-quad.wgsl?raw';
 import particleThicknessWgsl from './shaders/particle-thickness.wgsl?raw';
 import sceneWgsl from './shaders/scene.wgsl?raw';
 import smoothDepthWgsl from './shaders/smooth-depth.wgsl?raw';
+import surfaceSamplingWgsl from './shaders/surface-sampling.wgsl?raw';
 
 /** Drawn radius relative to the particle spacing. Below about 0.7, gaps show in the surface. */
 const PARTICLE_RADIUS = 0.85;
@@ -35,9 +38,15 @@ const SURFACE_FORMAT = 'r32float';
 const THICKNESS_FORMAT = 'r16float';
 const DEPTH_FORMAT = 'depth32float';
 
+/** The part of the performance options that is about drawing. */
+export type RenderPerformance = Required<
+  Pick<LivePerformanceOptions, 'surfaceScale' | 'causticsInterval'>
+>;
+
 /** Textures and bind groups that depend on the canvas size. */
 interface Targets {
   readonly textures: TextureSet;
+  readonly surfaceScale: number;
   readonly surface: GPUTextureView;
   readonly scratch: GPUTextureView;
   readonly depth: GPUTextureView;
@@ -71,6 +80,9 @@ export class WaterRenderer {
   readonly #colors = new Float32Array(MAX_COLLIDERS * 4);
   readonly #frameBuffer: GPUBuffer;
   readonly #colorBuffer: GPUBuffer;
+  /** Stands in for the sea when there is none. */
+  readonly #noSea: GPUTexture;
+  readonly #sea: Draw | null;
   readonly #sampler: GPUSampler;
   readonly #pipelines: Pipelines;
   readonly #depthBindings: GPUBindGroup;
@@ -78,6 +90,8 @@ export class WaterRenderer {
   readonly #caustics: Caustics;
   readonly #foamPass: FoamPass;
   #targets: Targets | null = null;
+  #performance: RenderPerformance;
+  #framesUntilCaustics = 0;
   #defaultColor: ResolvedAppearance['solid'] = [0, 0, 0];
 
   constructor(
@@ -85,11 +99,13 @@ export class WaterRenderer {
     canvasFormat: GPUTextureFormat,
     simulation: FluidSimulation,
     appearance: ResolvedAppearance,
+    performance: RenderPerformance,
   ) {
     const { device } = simulation;
     this.#device = device;
     this.#context = context;
     this.#simulation = simulation;
+    this.#performance = performance;
 
     const uniformBuffer = (label: string, size: number) =>
       device.createBuffer({ label, size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -99,64 +115,93 @@ export class WaterRenderer {
     this.#setConstants();
     this.setAppearance(appearance);
 
-    const particleModules = [
-      ParticleLayout.wgsl,
-      `const PARTICLES_PER_CELL = ${PARTICLES_PER_CELL}.0;\n`,
-    ];
-    this.#pipelines = createPipelines(device, canvasFormat, particleModules);
-    const particleInputs = [{ buffer: this.#frameBuffer }, { buffer: simulation.particleBuffer }];
-    this.#depthBindings = bindResources(device, this.#pipelines.depth, particleInputs);
-    this.#thicknessBindings = bindResources(device, this.#pipelines.thickness, particleInputs);
-    this.#foamPass = new FoamPass(simulation, this.#frameBuffer);
-    this.#caustics = new Caustics(simulation, this.#frameBuffer, FrameLayout.wgsl, particleModules);
+    this.#noSea = device.createTexture({
+      label: 'no sea',
+      size: [1, 1],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const sea: SeaInputs = {
+      map: (simulation.sea?.map ?? this.#noSea).createView(),
+      sampler: this.#sampler,
+    };
+    const particles = createParticleInputs(simulation, this.#frameBuffer, sea);
+    this.#pipelines = createPipelines(device, canvasFormat, particles);
+    this.#depthBindings = bindResources(device, this.#pipelines.depth, particles.resources);
+    this.#thicknessBindings = bindResources(device, this.#pipelines.thickness, particles.resources);
+    this.#sea = createSeaDraw(simulation, this.#frameBuffer, sea, {
+      format: SURFACE_FORMAT,
+      depthFormat: DEPTH_FORMAT,
+      fromAbove: false,
+    });
+    this.#foamPass = new FoamPass(simulation, this.#frameBuffer, sea);
+    const seaFromAbove = createSeaDraw(simulation, this.#frameBuffer, sea, {
+      format: SURFACE_FORMAT,
+      depthFormat: DEPTH_FORMAT,
+      fromAbove: true,
+    });
+    this.#caustics = new Caustics(
+      simulation,
+      this.#frameBuffer,
+      FrameLayout.wgsl,
+      particles,
+      seaFromAbove,
+    );
   }
 
-  render(encoder: GPUCommandEncoder, camera: CameraFrame): void {
+  set performance(value: RenderPerformance) {
+    this.#performance = value;
+  }
+
+  /** `ahead` is the time since the last substep, in substeps. */
+  render(encoder: GPUCommandEncoder, camera: CameraFrame, ahead: number): void {
     const output = this.#context.getCurrentTexture();
     const targets = this.#resize(output.width, output.height);
-    this.#uploadFrame(camera, output);
-    this.#caustics.render(encoder);
+    this.#uploadFrame(camera, output, ahead);
+
+    const { particleCount, surface, surfaceIsCurrent, foam } = this.#simulation;
+    const visible = surfaceIsCurrent ? surface.buffer : particleCount;
+    if (this.#framesUntilCaustics-- <= 0) {
+      this.#framesUntilCaustics = this.#performance.causticsInterval - 1;
+      this.#caustics.render(encoder, visible);
+    }
 
     const pipelines = this.#pipelines;
-    const quads = this.#simulation.particleCount;
-    drawPass(encoder, {
-      pipeline: pipelines.depth,
-      bindings: this.#depthBindings,
-      target: targets.surface,
-      depth: targets.depth,
-      quads,
-    });
-    drawPass(encoder, {
-      pipeline: pipelines.thickness,
-      bindings: this.#thicknessBindings,
-      target: targets.thickness,
-      quads,
-    });
+    drawPass(
+      encoder,
+      { target: targets.surface, depth: targets.depth },
+      { pipeline: pipelines.depth, bindings: this.#depthBindings, quads: visible },
+      ...(this.#sea ? [this.#sea] : []),
+    );
+    drawPass(
+      encoder,
+      { target: targets.thickness },
+      { pipeline: pipelines.thickness, bindings: this.#thicknessBindings, quads: particleCount },
+    );
     for (let i = 0; i < SMOOTHING_ITERATIONS; i++) {
-      drawPass(encoder, {
-        pipeline: pipelines.smoothHorizontal,
-        bindings: targets.smoothHorizontal,
-        target: targets.scratch,
-      });
-      drawPass(encoder, {
-        pipeline: pipelines.smoothVertical,
-        bindings: targets.smoothVertical,
-        target: targets.surface,
-      });
+      drawPass(
+        encoder,
+        { target: targets.scratch },
+        { pipeline: pipelines.smoothHorizontal, bindings: targets.smoothHorizontal },
+      );
+      drawPass(
+        encoder,
+        { target: targets.surface },
+        { pipeline: pipelines.smoothVertical, bindings: targets.smoothVertical },
+      );
     }
-    if (this.#simulation.foam.enabled) {
-      this.#foamPass.render(encoder, targets.foamBindings, targets.foam);
-    }
-    drawPass(encoder, {
-      pipeline: pipelines.composite,
-      bindings: targets.composite,
-      target: output.createView(),
-    });
+    if (foam.enabled) this.#foamPass.render(encoder, targets.foamBindings, targets.foam);
+    drawPass(
+      encoder,
+      { target: output.createView() },
+      { pipeline: pipelines.composite, bindings: targets.composite },
+    );
   }
 
   destroy(): void {
     this.#frameBuffer.destroy();
     this.#colorBuffer.destroy();
+    this.#noSea.destroy();
     this.#caustics.destroy();
     this.#foamPass.destroy();
     this.#targets?.textures.destroy();
@@ -190,7 +235,8 @@ export class WaterRenderer {
     });
   }
 
-  #uploadFrame(camera: CameraFrame, output: GPUTexture): void {
+  #uploadFrame(camera: CameraFrame, output: GPUTexture, ahead: number): void {
+    const { min, max } = this.#simulation.coveredArea;
     this.#frame.set(0, {
       view: camera.view,
       projection: camera.projection,
@@ -199,6 +245,11 @@ export class WaterRenderer {
       cameraRight: camera.right,
       cameraUp: camera.up,
       resolution: [output.width, output.height],
+      ahead,
+      seaDepth: this.#simulation.sea ? this.#simulation.waterDepth : 0,
+      usesSurfaceList: this.#simulation.surfaceIsCurrent ? 1 : 0,
+      windowMin: [min[0], min[2]],
+      windowMax: [max[0], max[2]],
     });
     this.#device.queue.writeBuffer(this.#frameBuffer, 0, this.#frame.data);
     this.#simulation.colliders.slots.forEach((collider, index) => {
@@ -210,13 +261,20 @@ export class WaterRenderer {
 
   #resize(width: number, height: number): Targets {
     const current = this.#targets;
-    if (current?.textures.width === width && current.textures.height === height) return current;
+    const { surfaceScale } = this.#performance;
+    if (
+      current?.textures.width === width &&
+      current.textures.height === height &&
+      current.surfaceScale === surfaceScale
+    ) {
+      return current;
+    }
     current?.textures.destroy();
 
     const textures = new TextureSet(this.#device, width, height);
-    const surface = textures.createView('surface', SURFACE_FORMAT);
-    const scratch = textures.createView('surface scratch', SURFACE_FORMAT);
-    const depth = textures.createView('depth', DEPTH_FORMAT);
+    const surface = textures.createView('surface', SURFACE_FORMAT, 1 / surfaceScale);
+    const scratch = textures.createView('surface scratch', SURFACE_FORMAT, 1 / surfaceScale);
+    const depth = textures.createView('depth', DEPTH_FORMAT, 1 / surfaceScale);
     const thickness = textures.createView('thickness', THICKNESS_FORMAT, THICKNESS_DOWNSCALE);
     const foam = textures.createView('foam', FOAM_FORMAT, FOAM_DOWNSCALE);
 
@@ -224,6 +282,7 @@ export class WaterRenderer {
     const { smoothHorizontal, smoothVertical, composite } = this.#pipelines;
     this.#targets = {
       textures,
+      surfaceScale,
       surface,
       scratch,
       depth,
@@ -250,9 +309,9 @@ export class WaterRenderer {
 function createPipelines(
   device: GPUDevice,
   canvasFormat: GPUTextureFormat,
-  particleModules: readonly string[],
+  particles: ParticleInputs,
 ): Pipelines {
-  const quadModules = [FrameLayout.wgsl, ...particleModules, particleQuadWgsl];
+  const quadModules = [...particles.modules, particleQuadWgsl];
   const add: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one' };
   const smoothing = (directionX: number, directionY: number) =>
     createPassPipeline(device, {
@@ -276,7 +335,7 @@ function createPipelines(
       code: [...quadModules, particleThicknessWgsl],
       geometry: 'quads',
       target: { format: THICKNESS_FORMAT, blend: { color: add, alpha: add } },
-      constants: { radiusScale: THICKNESS_RADIUS_SCALE },
+      constants: { radiusScale: THICKNESS_RADIUS_SCALE, drawsHidden: 1 },
     }),
     smoothHorizontal: smoothing(1, 0),
     smoothVertical: smoothing(0, 1),
@@ -288,6 +347,7 @@ function createPipelines(
         colliderWgsl,
         fullscreenWgsl,
         cameraRayWgsl,
+        surfaceSamplingWgsl,
         boatWgsl,
         sceneWgsl,
         compositeWgsl,

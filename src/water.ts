@@ -4,8 +4,17 @@ import { buildOnGpu, requestDevice } from './gpu/device';
 import { PointerControls, type InteractionOptions } from './interaction/pointer-controls';
 import { createRandom } from './math/random';
 import type { Vec3 } from './math/vec3';
+import {
+  overridePerformance,
+  resolvePerformance,
+  type LivePerformanceOptions,
+  type PerformanceOptions,
+  type PerformancePreset,
+  type ResolvedPerformance,
+} from './performance';
 import { resolveAppearance, type AppearanceOptions } from './rendering/appearance';
 import { OrbitCamera, type CameraOptions } from './rendering/orbit-camera';
+import { ResolutionGovernor } from './rendering/resolution-governor';
 import { WaterRenderer } from './rendering/water-renderer';
 import type { Collider } from './simulation/collider';
 import {
@@ -14,12 +23,28 @@ import {
   QUALITY_CELLS,
   type Quality,
   type TankSize,
+  type WindowOptions,
 } from './simulation/config';
 import { EmitterFlow, type Emitter } from './simulation/emitter';
 import { FixedStepClock } from './simulation/fixed-step-clock';
 import { FluidSimulation } from './simulation/fluid-simulation';
-import { ParticleLayout } from './simulation/layouts';
+import { particleFormat } from './simulation/particle-format';
 import { fillBox, type Box } from './simulation/seeding';
+
+/**
+ * The part of the tank that is made of particles. The rest is a flat wave surface, which costs almost
+ * nothing. Waves, wakes and foam pass from one to the other, but splashes only happen here.
+ */
+export interface DetailArea {
+  /** Metres along x. */
+  width: number;
+  /** Metres along z. */
+  depth: number;
+  /** Middle of the area at the start. Move it with `water.detailCenter`. */
+  center?: readonly [x: number, z: number];
+  /** Metres over which it blends into the sea around it. */
+  edge?: number;
+}
 
 /**
  * Lengths are in metres and time in seconds. The origin is the centre of the tank floor, with Y up.
@@ -56,6 +81,13 @@ export interface WaterOptions {
   colliders?: Collider[];
   emitters?: Emitter[];
   appearance?: AppearanceOptions;
+  /** Speed at the cost of accuracy or sharpness: a preset, or any of the options one by one. */
+  performance?: PerformancePreset | PerformanceOptions;
+  /**
+   * Use particles in only a part of the tank, for example around a boat. `quality` and `particles`
+   * are then about that part. Needs `fill` to be a number, and does not work with `stream`.
+   */
+  detailArea?: DetailArea;
   camera?: CameraOptions;
   interaction?: InteractionOptions;
   /** Start running right away. */
@@ -81,6 +113,13 @@ const DEFAULT_MAX_FILL = 0.6;
 const DEFAULT_REAL_TIME_FPS = 58;
 /** Rendering above 1 on ordinary screens smooths the edges. Above 2 only costs time. */
 const PIXEL_RATIO_RANGE = [1.5, 2] as const;
+/**
+ * Seconds without new foam when the tank starts with still water. It settles a little under its own
+ * weight at first, which is not the kind of movement that makes foam.
+ */
+const SETTLE_SECONDS = 1;
+/** Width of the edge of a `DetailArea`, relative to its smaller side. */
+const DEFAULT_EDGE = 0.18;
 
 /** Creates a water simulation that draws into `canvas`. Rejects with a `WaterError`. */
 export async function createWater(
@@ -119,12 +158,16 @@ export class Water {
   readonly #loop: FrameLoop;
   readonly #resizeObserver: ResizeObserver;
   readonly #frameCallbacks = new Set<FrameCallback>();
-  readonly #fill: readonly Box[];
+  readonly #fill: number | readonly Box[];
   readonly #pixelRatio: number;
+  readonly #governor = new ResolutionGovernor();
+  #performance: ResolvedPerformance;
+  #detailCenter: readonly [x: number, z: number];
   #appearance: AppearanceOptions;
   #gravity: Vec3;
   #stream: number | null;
   #time = 0;
+  #startTime = 0;
   #destroyed = false;
 
   /** @internal */
@@ -138,17 +181,27 @@ export class Water {
       throw new WaterError('invalid-option', 'realTimeFps must be greater than 0');
     }
     const tank = options.tank ?? DEFAULT_TANK;
+    const performance = resolvePerformance(options.performance);
+    const window = detailWindow(options, tank, fill);
     const config = createSimulationConfig({
       tank,
-      cells: chooseCellCount(options, tank, fill),
+      window,
+      cells: chooseCellCount(options, { ...tank, ...window }, fill),
+      stepSize: performance.stepSize,
+      maxWaterDepth: resolveWaterDepth(performance.maxWaterDepth, tank, fill),
       gravity,
       viscosity: options.viscosity ?? 1e-6,
       isLooped: options.stream !== undefined,
       maxFill: options.maxFill ?? Math.max(DEFAULT_MAX_FILL, typeof fill === 'number' ? fill : 0),
     });
-    if (config.maxParticles * ParticleLayout.size > device.limits.maxStorageBufferBindingSize) {
+    if (
+      config.maxParticles * particleFormat(performance.compactParticles).size >
+      device.limits.maxStorageBufferBindingSize
+    ) {
       throw new WaterError('invalid-option', 'This GPU cannot hold that many particles');
     }
+    this.#performance = performance;
+    this.#detailCenter = options.detailArea?.center ?? [0, 0];
     this.#appearance = options.appearance ?? {};
     const appearance = resolveAppearance(this.#appearance, config.tank.height);
 
@@ -175,14 +228,14 @@ export class Water {
     const tankMin = config.tankOrigin;
     const tankMax: Vec3 = [width / 2, height, depth / 2];
     this.#fill =
-      typeof fill === 'number'
-        ? [{ min: tankMin, max: [tankMax[0], height * fill, tankMax[2]] }]
-        : fill.map((box) => clampBox(box, tankMin, tankMax));
+      typeof fill === 'number' ? fill : fill.map((box) => clampBox(box, tankMin, tankMax));
 
     this.camera = new OrbitCamera(tankMin, tankMax, options.camera);
-    this.#simulation = new FluidSimulation(device, config);
+    this.#simulation = new FluidSimulation(device, config, performance);
+    this.#simulation.moveWindow(this.#detailCenter);
     this.#simulation.foam.enabled = appearance.foam > 0;
-    this.#renderer = new WaterRenderer(context, format, this.#simulation, appearance);
+    this.#renderer = new WaterRenderer(context, format, this.#simulation, appearance, performance);
+    this.#applyPerformance();
     this.#clock = new FixedStepClock(config.timeStep, 1 / realTimeFps);
     this.#controls = new PointerControls(canvas, this.camera, tankMin, tankMax, {
       stir: options.interaction?.stir ?? true,
@@ -243,6 +296,28 @@ export class Water {
     this.#renderer.setAppearance(appearance);
   }
 
+  /** What is in use, with the options from the preset filled in. */
+  get performance(): Readonly<ResolvedPerformance> {
+    return this.#performance;
+  }
+
+  /** Changes only the given options. */
+  setPerformance(options: LivePerformanceOptions): void {
+    this.#performance = overridePerformance(this.#performance, options);
+    this.#renderer.performance = this.#performance;
+    this.#applyPerformance();
+  }
+
+  /** Middle of the `detailArea` on the floor. Set it every frame to follow something. */
+  get detailCenter(): readonly [x: number, z: number] {
+    return this.#detailCenter;
+  }
+
+  set detailCenter(center: readonly [x: number, z: number]) {
+    this.#detailCenter = center;
+    this.#simulation.moveWindow(center);
+  }
+
   get particleCount(): number {
     return this.#simulation.particleCount;
   }
@@ -267,15 +342,18 @@ export class Water {
   /** Puts the water back to how it started. */
   reset(): void {
     const random = createRandom(1);
+    this.#startTime = this.#time;
     this.#simulation.clear();
     this.#simulation.colliders.reset();
-    for (const box of this.#fill) {
+    for (const box of this.#startingWater()) {
       this.#simulation.addParticles(fillBox(box, this.#simulation.config.particleSpacing, random), [
         this.#stream ?? 0,
         0,
         0,
       ]);
     }
+    // A paused tank is drawn too, so its solids have to be there before the first frame.
+    this.#simulation.setColliders(this.colliders, 0);
   }
 
   /** Runs `callback` before every frame, for example to move colliders. Returns a stop function. */
@@ -297,13 +375,30 @@ export class Water {
     this.#device.destroy();
   }
 
+  #startingWater(): readonly Box[] {
+    if (typeof this.#fill !== 'number') return this.#fill;
+    const { min, max } = this.#simulation.coveredArea;
+    return [{ min, max: [max[0], this.tank.height * this.#fill, max[2]] }];
+  }
+
+  #applyPerformance(): void {
+    this.#simulation.sortInterval = this.#performance.sortInterval;
+    this.#simulation.findsSurface = this.#performance.skipHiddenParticles;
+  }
+
   #advance(elapsed: number): void {
     for (const callback of this.#frameCallbacks) callback(elapsed);
+    const { targetFps, minPixelRatio } = this.#performance;
+    if (this.#governor.update(elapsed, targetFps, minPixelRatio / this.#pixelRatio)) {
+      this.#sizeCanvas();
+    }
 
     const { config } = this.#simulation;
     const substeps = this.#clock.advance(elapsed);
     const simulated = substeps * config.timeStep;
     this.#time += simulated;
+    const isSettled = this.#time - this.#startTime > SETTLE_SECONDS;
+    this.#simulation.foam.spawns = isSettled || typeof this.#fill !== 'number';
     this.#simulation.setGravity(this.#gravity);
     this.#simulation.setStream(this.#stream ?? 0);
     this.#simulation.setStir(this.#controls.stir(elapsed));
@@ -322,18 +417,24 @@ export class Water {
   }
 
   #resize(): void {
-    const { clientWidth, clientHeight } = this.#canvas;
-    if (clientWidth === 0 || clientHeight === 0) return;
-    const limit = this.#device.limits.maxTextureDimension2D;
-    this.#canvas.width = Math.min(Math.round(clientWidth * this.#pixelRatio), limit);
-    this.#canvas.height = Math.min(Math.round(clientHeight * this.#pixelRatio), limit);
     // Resizing clears the canvas, so draw again even while paused.
-    this.#submit((encoder) => this.#render(encoder));
+    if (this.#sizeCanvas()) this.#submit((encoder) => this.#render(encoder));
+  }
+
+  /** Returns whether the canvas is visible at all. */
+  #sizeCanvas(): boolean {
+    const { clientWidth, clientHeight } = this.#canvas;
+    if (clientWidth === 0 || clientHeight === 0) return false;
+    const limit = this.#device.limits.maxTextureDimension2D;
+    const pixelRatio = this.#pixelRatio * this.#governor.scale;
+    this.#canvas.width = Math.min(Math.round(clientWidth * pixelRatio), limit);
+    this.#canvas.height = Math.min(Math.round(clientHeight * pixelRatio), limit);
+    return true;
   }
 
   #render(encoder: GPUCommandEncoder): void {
     const camera = this.camera.frame(this.#canvas.width / this.#canvas.height);
-    this.#renderer.render(encoder, camera);
+    this.#renderer.render(encoder, camera, this.#performance.smoothMotion ? this.#clock.ahead : 0);
   }
 
   #submit(record: (encoder: GPUCommandEncoder) => void): void {
@@ -341,6 +442,38 @@ export class Water {
     record(encoder);
     this.#device.queue.submit([encoder.finish()]);
   }
+}
+
+function detailWindow(
+  { detailArea, stream }: WaterOptions,
+  tank: TankSize,
+  fill: number | readonly Box[],
+): WindowOptions | undefined {
+  if (!detailArea) return undefined;
+  if (typeof fill !== 'number') {
+    throw new WaterError('invalid-option', 'detailArea needs fill to be a number');
+  }
+  if (stream !== undefined) {
+    throw new WaterError('invalid-option', 'detailArea does not work with stream');
+  }
+  const { width, depth, edge = DEFAULT_EDGE * Math.min(width, depth) } = detailArea;
+  return {
+    width: Math.min(width, tank.width),
+    depth: Math.min(depth, tank.depth),
+    edge,
+  };
+}
+
+function resolveWaterDepth(
+  depth: PerformanceOptions['maxWaterDepth'],
+  tank: TankSize,
+  fill: number | readonly Box[],
+): number | undefined {
+  if (depth !== 'water') return depth === 'tank' ? undefined : depth;
+  const deepest =
+    typeof fill === 'number' ? tank.height * fill : Math.max(...fill.map(({ max }) => max[1]));
+  // Without any water at the start, there is nothing to go by.
+  return deepest > 0 ? deepest : undefined;
 }
 
 function chooseCellCount(

@@ -27,12 +27,12 @@ fn fragmentMain(@builtin(position) pixel: vec4f) -> @location(0) f32 {
     return 0.0;
   }
 
-  let pixelsPerMetre = 0.5 * frame.resolution.y * frame.projection[1].y / depth;
+  let size = vec2i(textureDimensions(source));
+  let pixelsPerMetre = 0.5 * f32(size.y) * frame.projection[1].y / depth;
   let blurPixels = BLUR_RADIUS * frame.particleRadius * pixelsPerMetre;
   let radius = i32(clamp(blurPixels, 1.0, MAX_RADIUS_PIXELS));
   let falloff = 2.0 / f32(radius * radius);
   let range = DEPTH_RANGE * frame.particleRadius;
-  let size = vec2i(frame.resolution);
 
   var total = depth;
   var totalWeight = 1.0;

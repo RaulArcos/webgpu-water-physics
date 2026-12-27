@@ -1,6 +1,7 @@
 import { WaterError } from '../errors';
 
-export async function requestDevice(): Promise<GPUDevice> {
+/** Asks for the `features` too, but works without those that the GPU does not have. */
+export async function requestDevice(features: readonly GPUFeatureName[] = []): Promise<GPUDevice> {
   // Typed as always present, but missing in browsers without WebGPU and on insecure origins.
   const gpu = (globalThis.navigator as Partial<Navigator> | undefined)?.gpu;
   if (!gpu) throw new WaterError('unsupported', 'WebGPU is not available in this browser');
@@ -11,6 +12,7 @@ export async function requestDevice(): Promise<GPUDevice> {
   try {
     return await adapter.requestDevice({
       label: 'webgpu-water-physics',
+      requiredFeatures: features.filter((feature) => adapter.features.has(feature)),
       // The defaults stop at 128 MB per buffer. Ask for all there is, for large particle counts.
       requiredLimits: {
         maxBufferSize: adapter.limits.maxBufferSize,

@@ -1,5 +1,7 @@
 import type { Water } from 'webgpu-water-physics';
+import { element, field } from './elements';
 import { gpuName } from './gpu-name';
+import { PerformanceControls, type PerformanceSettings } from './performance-settings';
 
 export interface Settings {
   particles: number;
@@ -12,6 +14,7 @@ export interface Settings {
   /** 1 is normal, 0 is none. */
   foam: number;
   color: string;
+  performance: PerformanceSettings;
 }
 
 interface Slider {
@@ -62,6 +65,7 @@ export class Panel {
   readonly #defaults: Settings;
   readonly #stats = new Map<string, HTMLElement>();
   readonly #refreshers: (() => void)[] = [];
+  readonly #performance: PerformanceControls;
   #water: Water | null = null;
   #frames = 0;
   #since = performance.now();
@@ -69,7 +73,7 @@ export class Panel {
 
   constructor(defaults: Settings, callbacks: PanelCallbacks) {
     this.#defaults = defaults;
-    this.settings = { ...defaults };
+    this.settings = { ...defaults, performance: { ...defaults.performance } };
 
     const root = element('details', { className: 'panel', open: innerWidth > 900 });
     root.append(element('summary', { textContent: 'Stats and settings' }));
@@ -86,9 +90,16 @@ export class Panel {
     for (const slider of SLIDERS) root.append(this.#createSlider(slider, callbacks.onChange));
     root.append(this.#createColorField(callbacks.onChange));
 
+    this.#performance = new PerformanceControls(this.settings.performance, () => {
+      callbacks.onChange(this.settings, 'performance');
+    });
+    root.append(this.#performance.root);
+
     const reset = element('button', { type: 'button', textContent: 'Reset settings' });
     reset.addEventListener('click', () => {
-      Object.assign(this.settings, this.#defaults);
+      const { performance, ...rest } = this.#defaults;
+      Object.assign(this.settings, rest);
+      Object.assign(this.settings.performance, performance);
       this.#refreshers.forEach((refresh) => refresh());
       callbacks.onChange(this.settings, null);
     });
@@ -103,6 +114,7 @@ export class Panel {
   /** Points the stats at a new simulation. */
   watch(water: Water): void {
     this.#water = water;
+    this.#performance.watch(water);
     this.#startInterval();
     water.onFrame(() => this.#countFrame());
   }
@@ -175,17 +187,4 @@ export class Panel {
 
 function formatCount(value: number): string {
   return value >= 1e6 ? `${(value / 1e6).toFixed(2)}M` : `${Math.round(value / 1000)}k`;
-}
-
-function element<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  properties: Partial<HTMLElementTagNameMap[K]> = {},
-): HTMLElementTagNameMap[K] {
-  return Object.assign(document.createElement(tag), properties);
-}
-
-function field(name: string, ...controls: HTMLElement[]): HTMLElement {
-  const label = element('label', { className: 'field' });
-  label.append(element('span', { textContent: name }), ...controls);
-  return label;
 }
