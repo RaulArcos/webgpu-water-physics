@@ -10,6 +10,9 @@ export interface InteractionOptions {
   orbit?: boolean;
 }
 
+/** Where the water is. */
+export type Bounds = () => { readonly min: Vec3; readonly max: Vec3 };
+
 const ORBIT_DEGREES_PER_PIXEL = 0.35;
 /** Relative to the tank height. */
 const STIR_RADIUS = 0.14;
@@ -29,8 +32,7 @@ interface Drag {
 export class PointerControls {
   readonly #canvas: HTMLCanvasElement;
   readonly #camera: OrbitCamera;
-  readonly #tankMin: Vec3;
-  readonly #tankMax: Vec3;
+  readonly #bounds: Bounds;
   readonly #options: Required<InteractionOptions>;
   readonly #listeners = new AbortController();
   #drag: Drag | null = null;
@@ -38,14 +40,12 @@ export class PointerControls {
   constructor(
     canvas: HTMLCanvasElement,
     camera: OrbitCamera,
-    tankMin: Vec3,
-    tankMax: Vec3,
+    bounds: Bounds,
     options: Required<InteractionOptions>,
   ) {
     this.#canvas = canvas;
     this.#camera = camera;
-    this.#tankMin = tankMin;
-    this.#tankMax = tankMax;
+    this.#bounds = bounds;
     this.#options = options;
     if (!options.stir && !options.orbit) return;
 
@@ -75,10 +75,11 @@ export class PointerControls {
     drag.previousPoint = point;
 
     const speed = Math.sqrt(dot(velocity, velocity));
+    const { min, max } = this.#bounds();
     return {
       ...ray,
       velocity: speed > MAX_STIR_SPEED ? scale(velocity, MAX_STIR_SPEED / speed) : velocity,
-      radius: (this.#tankMax[1] - this.#tankMin[1]) * STIR_RADIUS,
+      radius: (max[1] - min[1]) * STIR_RADIUS,
     };
   }
 
@@ -89,7 +90,8 @@ export class PointerControls {
 
   #start(event: PointerEvent): void {
     if (this.#drag) return;
-    const onTank = hitsBox(this.#rayAt(event.clientX, event.clientY), this.#tankMin, this.#tankMax);
+    const { min, max } = this.#bounds();
+    const onTank = hitsBox(this.#rayAt(event.clientX, event.clientY), min, max);
     const mode = this.#options.stir && onTank && event.button === 0 ? 'stir' : 'orbit';
     if (mode === 'orbit' && !this.#options.orbit) return;
 

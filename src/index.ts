@@ -27,3 +27,4 @@ export type {
 export type { Quality, TankSize } from './simulation/config';
 export type { Emitter } from './simulation/emitter';
 export type { Box } from './simulation/seeding';
+export type { Swell } from './simulation/swell';

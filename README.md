@@ -170,6 +170,30 @@ water.onFrame(() => {
 
 All particles go into the area, so the same count gives finer water, or fewer give the same water. Waves and wakes carry on outside it and things still float there, but splashes and foam only start inside. Waves from the sea lift the detailed water without pushing it.
 
+### A sea without end
+
+Add `endless` and the walls are gone. The tank then travels along with the detail area, so you can go as far as you like at the same cost:
+
+```ts
+const water = await createWater(canvas, {
+  endless: true,
+  tank: { width: 32, height: 1, depth: 32 }, // the part of the sea that is simulated
+  detailArea: { width: 8, depth: 6.5 },
+  particles: 160_000,
+  performance: 'speed',
+  swell: [
+    { height: 0.2, length: 7, direction: [1, 0.3] }, // metres
+    { height: 0.1, length: 4.5, direction: [0.8, -0.5] },
+  ],
+  appearance: { background: 'sky', floorColor: '#12303c', clarity: 0.5 },
+});
+```
+
+- Move `water.detailCenter` like before. Positions of solids and of the camera keep counting from where you started.
+- `swell` are waves from far away. Assign `water.swell` to change them while it runs. They work in any sea with a `detailArea`. Like the waves of the sea, they lift the detailed water and what floats in it, but do not break.
+- Wakes fade out towards the edge of `tank`, and `appearance.haze` hides where the surface stops.
+- There is room for 16 solids at a time, so add and remove them as you travel. `demos/free-roam` does that with its buoys.
+
 You can try every option in the demos, under Performance in the panel.
 
 If a GPU cannot keep up, the water moves in slow motion instead of freezing the page. On phones, start with `performance: 'speed'`, `quality: 'low'` or about 60,000 particles, `pixelRatio: 1.25` and `realTimeFps: 28`. The last one lets the water keep its real speed at 30 fps. On laptops with two GPUs, the browser decides which one runs the page. In Windows you can change that under Settings > System > Display > Graphics.

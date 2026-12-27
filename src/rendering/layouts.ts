@@ -35,4 +35,13 @@ export const FrameLayout = defineStruct('Frame', {
   /** The part of the floor that has particles, along x and z. */
   windowMin: 'vec2f',
   windowMax: 'vec2f',
+  /** Where the walls and the floor end. Far beyond the tank if the sea is endless. */
+  boundsMin: 'vec3f',
+  boundsMax: 'vec3f',
+  /** Cells that the tank has moved, so that patterns can stay in place. */
+  driftCells: 'vec2i',
+  /** Metres at which things fade into the background, or 0 for never. */
+  haze: 'f32',
+  /** Whether the background is the sky. */
+  showsSky: 'u32',
 });

@@ -32,8 +32,9 @@ fn worldCollider(index: u32) -> Collider {
   var collider = loadCollider(index);
   if (collider.inverseMass > 0.0) {
     // Like the water, ahead to the time of the frame and up with the waves of the sea.
-    let slope = vec3f(-collider.lift.z, 0.0, collider.lift.y);
-    collider.center += collider.velocity * frame.ahead + vec3f(0.0, collider.lift.x, 0.0);
+    let lift = collider.lift + collider.rise * frame.ahead;
+    let slope = vec3f(-lift.z, 0.0, lift.y);
+    collider.center += collider.velocity * frame.ahead + vec3f(0.0, lift.x, 0.0);
     collider.rotation = turned(collider.rotation, collider.angularVelocity * frame.ahead + slope);
   }
   collider.center = collider.center * frame.cellSize + frame.tankMin;
@@ -139,6 +140,9 @@ fn sunThroughWater(point: vec3f) -> vec3f {
 
 // Darkens the joints between tiles, fading them out before they get thinner than a pixel.
 fn tileShade(point: vec2f, rayLength: f32) -> f32 {
+  if (frame.tileSize == 0.0) {
+    return 1.0;
+  }
   let pixel = rayLength * 2.0 * length(frame.cameraUp) / (frame.resolution.y * frame.tileSize);
   let toJoint = 0.5 - abs(fract(point / frame.tileSize) - 0.5);
   let joint = smoothstep(vec2f(0.02), vec2f(0.03 + pixel), toJoint);
@@ -150,8 +154,8 @@ fn traceScene(origin: vec3f, direction: vec3f, travelled: f32) -> SceneHit {
   var result = SceneHit(NO_HIT, vec4f(0.0));
 
   if (frame.floorThickness > 0.0) {
-    let low = vec3f(frame.tankMin.x, -frame.floorThickness, frame.tankMin.z);
-    let high = vec3f(frame.tankMax.x, 0.0, frame.tankMax.z);
+    let low = vec3f(frame.boundsMin.x, -frame.floorThickness, frame.boundsMin.z);
+    let high = vec3f(frame.boundsMax.x, 0.0, frame.boundsMax.z);
     let hit = intersectBox(origin, direction, low, high);
     if (hit.near < hit.far && hit.far > 0.0) {
       result.distance = max(hit.near, 0.0);
@@ -170,8 +174,8 @@ fn traceScene(origin: vec3f, direction: vec3f, travelled: f32) -> SceneHit {
   let tank = intersectBox(
     origin,
     direction,
-    frame.tankMin,
-    vec3f(frame.tankMax.x, NO_HIT, frame.tankMax.z),
+    frame.boundsMin,
+    vec3f(frame.boundsMax.x, NO_HIT, frame.boundsMax.z),
   );
   let start = max(tank.near, 0.0);
   if (tank.far <= start) {
@@ -195,14 +199,35 @@ fn traceScene(origin: vec3f, direction: vec3f, travelled: f32) -> SceneHit {
   return result;
 }
 
-// What the water reflects: a sky that is brightest at the horizon, and the sun.
+// What the water reflects: a sky that is brightest at the horizon, and the sun. Without a visible sky
+// it is a bright room, which suits a tank on a page.
 fn environment(direction: vec3f) -> vec3f {
-  let horizon = vec3f(1.55, 1.60, 1.65);
-  let zenith = vec3f(0.35, 0.52, 0.74);
+  let isSky = frame.showsSky == 1;
+  let horizon = select(vec3f(1.55, 1.60, 1.65), vec3f(0.72, 0.84, 0.94), isSky);
+  let zenith = select(vec3f(0.35, 0.52, 0.74), vec3f(0.10, 0.27, 0.58), isSky);
   let ground = vec3f(0.34, 0.36, 0.37);
   let sky = mix(horizon, zenith, pow(max(direction.y, 0.0), 0.6));
   let base = mix(ground, sky, smoothstep(-0.25, 0.05, direction.y));
 
   let toSun = max(dot(direction, normalize(SUN_DIRECTION)), 0.0);
   return base + SUN_COLOR * (0.5 * pow(toSun, 10.0) + 30.0 * pow(toSun, 500.0));
+}
+
+// What is behind everything. Premultiplied.
+fn backdrop(direction: vec3f) -> vec4f {
+  if (frame.showsSky == 0) {
+    return frame.background;
+  }
+  // Below the horizon there is only haze.
+  let upwards = normalize(vec3f(direction.x, max(direction.y, 0.02), direction.z));
+  return vec4f(environment(upwards), 1.0);
+}
+
+// Share of the light from `distance` metres away that is lost on the way.
+fn hazeAt(distance: f32) -> f32 {
+  if (frame.haze == 0.0) {
+    return 0.0;
+  }
+  let far = distance / frame.haze;
+  return 1.0 - exp(-3.0 * far * far);
 }

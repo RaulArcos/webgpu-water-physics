@@ -60,6 +60,7 @@ With `detailArea`, `config.gridSize` is a window that moves through a larger tan
 - The grid wraps around in memory (`storedCell` in `window.wgsl`), so moving the window copies nothing. Particles that fall off the back come in at the front as still water.
 - Around it, `sea.ts` solves the linear shallow water equations with one height per cell of the tank.
 - Towards the open sides of the window, the particles count less and the sea counts more (`particleShare`). The sea takes over the height and flow that the particles give up, so waves carry on. Where the window touches the tank, its side is a wall.
+- At the border, both surfaces are drawn. The sea comes up through the particles while they dive under it (`DIVE` and `SINK` in the shaders), which hides where one ends.
 - This goes one way. Waves of the sea lift and tilt the particles when drawn (`seaMap`), but the solver does not feel them.
 - `squashedDepth` tells how high the particles stand under their own weight, so both surfaces meet.
 - Solids are pushed by the particles inside the window and by a buoyancy formula outside it, blended at the edge.
@@ -77,6 +78,20 @@ With `detailArea`, `config.gridSize` is a window that moves through a larger tan
 - **Speed of sound.** Real water would need far smaller timesteps. We use a much slower one, which lets a deep pool compress by a few percent.
 
 The physics tests in `tests/gpu` cover each of these.
+
+### Without walls
+
+With `endless`, the tank itself travels too (`drift.ts`). Everything on the GPU still counts from the corner of the tank, so numbers stay small and 32 bit floats stay exact at any distance.
+
+- When the window gets 16 cells away from the middle, the tank moves under it. The `shift-*.wgsl` stages subtract that from all positions, once, before the first substep.
+- The grid and the sea wrap around in memory, so they are not copied. `gridOffset` and `seaOffset` say where cell 0 is stored.
+- Only the CPU knows the total, `FluidSimulation.drift`. It is added when poses are read back and subtracted from the camera. Anything that takes world positions has to do the same.
+- Solids have no floor or lid to hit either (`move-colliders.wgsl`), so a boat in high waves cannot run aground. What is heavier than water sinks for good.
+- `lift` is how far the waves raise a solid, and `rise` is its change per substep. The renderer needs both to draw a boat at the exact time of the frame, like the water. Otherwise it jitters.
+- Near the edge of the tank, `calming` in `sea.wgsl` ends the waves, since there is no wall to stop them.
+- The surface goes on past the tank in rings of growing quads (`sea-surface.wgsl`), up to where the haze has hidden it.
+
+`swell.ts` adds waves that nobody has to simulate, because the sea is linear and they solve it on their own. Their phase is worked out with 64 bits on the CPU, so they line up wherever the tank is.
 
 ## One image
 
@@ -105,5 +120,6 @@ The floor and colliders are not meshes. `scene.wgsl` traces them analytically, s
 - Floating depth is within about 10% of the solid's height. Solids thinner than a few cells are unreliable.
 - Only what is on screen is reconstructed, so water hidden behind other water is not refracted.
 - Fine spray can look streaky, because the smoothing filter runs horizontally and then vertically.
-- In the sea around a `detailArea`, all waves travel at the same speed. Short ones are too fast.
+- In the sea around a `detailArea`, all waves travel at the same speed. Short ones are too fast. Those of `swell` have the right speed.
+- In an `endless` sea, solids outside the tank only follow the swell, and foam that falls out of the tank is gone.
 - Writing particles to the grid is still the slowest stage, because of the atomic adds. Merging the writes of neighbouring particles in private memory did not make it faster.

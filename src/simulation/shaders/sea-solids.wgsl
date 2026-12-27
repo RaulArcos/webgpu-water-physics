@@ -4,23 +4,26 @@
 @group(0) @binding(0) var<uniform> params: SimulationParams;
 @group(0) @binding(1) var<storage, read_write> colliders: array<Collider, MAX_COLLIDERS>;
 @group(0) @binding(2) var<storage, read> heights: array<SeaHeight>;
+@group(0) @binding(3) var<uniform> swells: array<SwellWave, MAX_SWELLS>;
 
 // Volume of a boat relative to its box, see `BOAT_FILLS` in collider.ts.
 const BOAT_FULLNESS = 0.36;
 // Share of the speed lost per second to the water around it.
 const DRAG = 2.0;
 
-fn heightAt(position: vec2f) -> f32 {
+fn seaAt(cell: vec2i) -> vec2f {
+  let height = heights[seaIndex(cell)];
+  return vec2f(height.value, height.rate);
+}
+
+// Height of the waves, and its change per substep.
+fn wavesAt(position: vec2f) -> vec2f {
   let corner = floor(position - 0.5);
   let f = position - 0.5 - corner;
   let cell = vec2i(corner);
-  let near = mix(heights[seaIndex(cell)].value, heights[seaIndex(cell + vec2i(1, 0))].value, f.x);
-  let far = mix(
-    heights[seaIndex(cell + vec2i(0, 1))].value,
-    heights[seaIndex(cell + vec2i(1, 1))].value,
-    f.x,
-  );
-  return mix(near, far, f.y);
+  let near = mix(seaAt(cell), seaAt(cell + vec2i(1, 0)), f.x);
+  let far = mix(seaAt(cell + vec2i(0, 1)), seaAt(cell + vec2i(1, 1)), f.x);
+  return mix(near, far, f.y) + swellAt(position);
 }
 
 fn volume(collider: Collider) -> f32 {
@@ -37,6 +40,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let collider = loadCollider(index);
   if (collider.shape == SHAPE_NONE || collider.inverseMass == 0.0) {
     colliders[index].lift = vec3f(0.0);
+    colliders[index].rise = vec3f(0.0);
     return;
   }
 
@@ -57,13 +61,15 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // Waves shorter than the solid do not move it much.
   let reach = 0.6 * collider.radius;
   let middle = collider.center.xz;
-  let east = heightAt(middle + vec2f(reach, 0.0));
-  let west = heightAt(middle - vec2f(reach, 0.0));
-  let south = heightAt(middle + vec2f(0.0, reach));
-  let north = heightAt(middle - vec2f(0.0, reach));
-  colliders[index].lift = vec3f(
-    0.25 * (east + west + south + north),
-    0.5 * (east - west) / reach,
-    0.5 * (south - north) / reach,
-  );
+  let east = wavesAt(middle + vec2f(reach, 0.0));
+  let west = wavesAt(middle - vec2f(reach, 0.0));
+  let south = wavesAt(middle + vec2f(0.0, reach));
+  let north = wavesAt(middle - vec2f(0.0, reach));
+  let height = 0.25 * (east + west + south + north);
+  let slopeX = 0.5 * (east - west) / reach;
+  let slopeZ = 0.5 * (south - north) / reach;
+  colliders[index].lift = vec3f(height.x, slopeX.x, slopeZ.x);
+  // It also climbs the waves that it moves across.
+  let climb = dot(collider.velocity.xz, vec2f(slopeX.x, slopeZ.x));
+  colliders[index].rise = vec3f(height.y + climb, slopeX.y, slopeZ.y);
 }

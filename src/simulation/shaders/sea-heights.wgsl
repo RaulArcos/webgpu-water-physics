@@ -34,5 +34,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
   let rate = -params.waterDepth * spreading;
   heights[id.x].rate = rate;
-  heights[id.x].value += rate;
+  heights[id.x].value = (heights[id.x].value + rate) * calming(cell);
 }

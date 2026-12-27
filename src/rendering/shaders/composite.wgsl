@@ -8,12 +8,15 @@
 @group(0) @binding(5) var caustics: texture_2d<f32>;
 @group(0) @binding(6) var<uniform> colliderColors: array<vec4f, MAX_COLLIDERS>;
 @group(0) @binding(7) var foam: texture_2d<f32>;
+@group(0) @binding(8) var seaMap: texture_2d<f32>;
 
 const AIR_TO_WATER = 1.0 / 1.333;
 const REFLECTANCE_AT_NORMAL = 0.02;
 // Average brightness of the lace texture.
 const LACE_MEAN = 0.62;
 const FOAM_COLOR = vec3f(0.93, 0.96, 0.98);
+// Droplets gather light from all around, so they look like mist and not like windows to the floor.
+const SPRAY_COLOR = vec3f(0.72, 0.80, 0.85);
 
 fn surfaceOffset(position: vec2f) -> vec4f {
   let depth = surfaceDepth(position);
@@ -38,8 +41,8 @@ fn surfaceNormal(position: vec2f, center: vec4f) -> vec3f {
 
 // Water pressed against a wall is flat, but its particles are not. Use the wall's own normal there.
 fn flattenAgainstWalls(normal: vec3f, point: vec3f) -> vec3f {
-  let facing = sign(frame.cameraPosition - 0.5 * (frame.tankMin + frame.tankMax));
-  let wall = select(frame.tankMin, frame.tankMax, facing > vec3f(0.0));
+  let facing = sign(frame.cameraPosition - 0.5 * (frame.boundsMin + frame.boundsMax));
+  let wall = select(frame.boundsMin, frame.boundsMax, facing > vec3f(0.0));
   let gap = abs(point - wall) / frame.cellSize;
   let contact = (1.0 - smoothstep(vec2f(0.3), vec2f(1.0), gap.xz)) *
     smoothstep(vec2f(0.2), vec2f(0.6), normal.xz * facing.xz);
@@ -86,19 +89,29 @@ fn shadeFoam(uv: vec2f, distance: f32, rayLength: f32, normal: vec3f) -> vec4f {
   return vec4f(FOAM_COLOR * light, 1.0) * cover;
 }
 
+// How much of the water at `point` is loose spray above the sea, 0 to 1. Always 0 without a sea.
+fn sprayAt(point: vec3f) -> f32 {
+  let nearParticles = all(point.xz > frame.windowMin) && all(point.xz < frame.windowMax);
+  if (frame.seaDepth == 0.0 || !nearParticles) {
+    return 0.0;
+  }
+  let place = (point.xz - frame.tankMin.xz) / (frame.tankMax.xz - frame.tankMin.xz);
+  let level = textureSampleLevel(seaMap, linearSampler, place, 0.0).g;
+  let above = (point.y - frame.tankMin.y - frame.seaDepth) / frame.cellSize - level;
+  // The water next to a hollow is a little higher than the average there, too.
+  return smoothstep(1.8, 3.0, above);
+}
+
 // Metres of water along a ray that enters it at `point`.
-fn waterBehind(uv: vec2f, point: vec3f, direction: vec3f) -> f32 {
+fn waterBehind(uv: vec2f, point: vec3f, direction: vec3f, spray: f32) -> f32 {
   let drawn = textureSampleLevel(thickness, linearSampler, uv, 0.0).x;
   if (frame.seaDepth == 0.0) {
     return drawn;
   }
   // The sea is not made of particles that could be added up. But it is full of water up to its surface,
-  // so only spray above that needs the sum.
-  let place = (point.xz - frame.tankMin.xz) / (frame.tankMax.xz - frame.tankMin.xz);
-  let top = textureSampleLevel(caustics, linearSampler, place, 0.0).g;
-  let isSpray = smoothstep(0.5, 1.5, (point.y - frame.tankMin.y - top) / frame.cellSize);
-  let toWall = intersectBox(point, direction, frame.tankMin, frame.tankMax).far;
-  return mix(max(toWall, 0.0), drawn, isSpray);
+  // so only spray above that needs the sum. That includes the sea behind the spray, so limit it.
+  let toWall = intersectBox(point, direction, frame.boundsMin, frame.boundsMax).far;
+  return mix(max(toWall, 0.0), min(drawn, frame.cellSize), spray);
 }
 
 fn shadeWater(uv: vec2f, direction: vec3f, distance: f32, normal: vec3f) -> vec4f {
@@ -109,8 +122,10 @@ fn shadeWater(uv: vec2f, direction: vec3f, distance: f32, normal: vec3f) -> vec4
   let reflected = environment(reflect(direction, normal));
 
   let refracted = refract(direction, normal, AIR_TO_WATER);
-  let amount = waterBehind(uv, point, refracted);
-  let behind = traceScene(point, refracted, distance);
+  let spray = sprayAt(point);
+  let amount = waterBehind(uv, point, refracted, spray);
+  var behind = traceScene(point, refracted, distance);
+  behind.color = mix(behind.color, vec4f(SPRAY_COLOR, 1.0), spray);
   let path = min(amount, behind.distance);
   let transmittance = exp(-frame.absorption * path);
   // The canvas has a single alpha, so it cannot tint the page per channel. Let through what every
@@ -151,7 +166,9 @@ fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
     color = over(water, scene.color);
   }
   color = over(shadeFoam(position.xy / frame.resolution, scene.distance, length(ray), normal), color);
-  color = over(color, frame.background);
+  let behind = backdrop(direction);
+  let distance = select(scene.distance, min(waterDistance, scene.distance), waterDistance > 0.0);
+  color = mix(over(color, behind), behind, hazeAt(distance));
 
   // The browser blends the canvas with the page in sRGB, so encode before premultiplying.
   return vec4f(encodeSrgb(color.rgb / max(color.a, 1e-4)) * color.a, color.a);

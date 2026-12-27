@@ -10,6 +10,8 @@ struct QuadVertex {
 
 // Loose droplets are drawn smaller than particles that are part of a body of water.
 const DROPLET_SCALE = 0.45;
+// Particles are large next to a boat at sea. The foam draws finer spray there.
+const DROPLET_SCALE_AT_SEA = 0.2;
 
 // The thickness pass draws larger, thinner spheres, which blurs them together.
 override radiusScale = 1.0;
@@ -21,10 +23,11 @@ fn vertexMain(
 ) -> QuadVertex {
   let index = drawnParticle(instance);
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-  let world = drawnPosition(particlePosition(index), particleVelocity(index));
+  let world = drawnWaterPosition(particlePosition(index), particleVelocity(index));
   let center = (frame.view * vec4f(world, 1.0)).xyz;
   let crowding = smoothstep(0.3, 0.8, particleDensity(index) / PARTICLES_PER_CELL);
-  let radius = radiusScale * frame.particleRadius * mix(DROPLET_SCALE, 1.0, crowding);
+  let droplet = select(DROPLET_SCALE, DROPLET_SCALE_AT_SEA, frame.seaDepth > 0.0);
+  let radius = radiusScale * frame.particleRadius * mix(droplet, 1.0, crowding);
   let clip = frame.projection * vec4f(center + vec3f(corner * radius, 0.0), 1.0);
   return QuadVertex(clip, corner, center, radius);
 }

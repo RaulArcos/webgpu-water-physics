@@ -1,17 +1,8 @@
-import type {
-  CameraOptions,
-  DetailArea,
-  SphereCollider,
-  TankSize,
-  Vec3,
-  Water,
-} from 'webgpu-water-physics';
+import type { CameraOptions, DetailArea, TankSize, Vec3 } from 'webgpu-water-physics';
 import { runDemo } from '../shared/run-demo';
-import { BOATS, createBoat } from './boats';
-import { holdBuoy } from './buoy';
-import { onChoice } from './choice';
+import { createBuoy, holdBuoy } from './buoy';
+import { Captain } from './captain';
 import controls from './controls.html?raw';
-import { Helm } from './helm';
 import { Waves } from './waves';
 
 export interface BoatScene {
@@ -40,23 +31,13 @@ const MAX_SPACING = 0.07;
 const BUOY_CLEARANCE = 0.5;
 /** Zoom that still shows most of a sea that had to shrink. */
 const SMALL_SEA_ZOOM = 1.5;
-/** Seconds the camera trails behind the boat. */
-const CAMERA_LAG = 0.4;
 
 /** Runs a sea with a choice of boats to drive, buoys to hit and a choice of waves. */
 export async function runBoatScene(scene: BoatScene): Promise<void> {
   const { waterDepth } = scene;
   document.body.insertAdjacentHTML('beforeend', controls);
-  const buttons = (name: string) => document.querySelectorAll<HTMLElement>(`[data-${name}]`);
-  const helm = new Helm(buttons('command'), buttons('speed'));
-  const waves = new Waves(buttons('waves'));
-  let boatType = BOATS.workboat!;
-  /** Swaps the boat in the running simulation. */
-  let changeBoat: (() => void) | null = null;
-  onChoice(buttons('boat'), (button) => {
-    boatType = BOATS[button.dataset.boat!]!;
-    changeBoat?.();
-  });
+  const captain = new Captain(document);
+  const waves = new Waves(document.querySelectorAll<HTMLElement>('[data-waves]'));
 
   await runDemo({
     particles: scene.particles,
@@ -92,31 +73,15 @@ export async function runBoatScene(scene: BoatScene): Promise<void> {
       const quickening = scene.tank.width / width;
       waves.rhythm = [scene.waveRhythm[0] * quickening, scene.waveRhythm[1] * quickening];
 
-      let boat = createBoat(boatType, [0, waterDepth, 0]);
-      const buoys = anchors.map((position): SphereCollider => ({
-        shape: 'sphere',
-        position,
-        radius: 0.16,
-        density: 300,
-        color: '#e8b13a',
-      }));
-      water.colliders.push(boat, ...buoys);
-      helm.takeOver(boat, boatType);
-      changeBoat = () => {
-        const [x, , z] = boat.position;
-        const next = createBoat(boatType, [x, waterDepth, z], helm.heading);
-        water.colliders.splice(water.colliders.indexOf(boat), 1, next);
-        boat = next;
-        helm.takeOver(boat, boatType);
-      };
+      captain.board(water, waterDepth);
+      const buoys = anchors.map(createBuoy);
+      water.colliders.push(...buoys);
 
       water.onFrame((elapsed) => {
-        helm.update(elapsed);
+        captain.update(elapsed);
         waves.update(water, elapsed);
-        buoys.forEach((buoy, i) => holdBuoy(buoy, anchors[i]!, boat));
-        const [x, , z] = boat.position;
-        water.detailCenter = [x, z];
-        if (scene.followBoat) follow(water, boat.position, elapsed);
+        buoys.forEach((buoy, i) => holdBuoy(buoy, anchors[i]!, captain.boat));
+        if (scene.followBoat) captain.follow(water, elapsed);
       });
     },
   });
@@ -125,14 +90,4 @@ export async function runBoatScene(scene: BoatScene): Promise<void> {
 /** Share of the length and depth of `volume` that `particles` can fill, up to 1. */
 function filledShare(volume: number, particles: number): number {
   return Math.min(Math.sqrt((particles * MAX_SPACING ** 3) / volume), 1);
-}
-
-function follow({ camera }: Water, [boatX, , boatZ]: Vec3, elapsed: number): void {
-  const share = 1 - Math.exp(-elapsed / CAMERA_LAG);
-  const [x, y, z] = camera.target;
-  camera.target = [
-    x + (boatX - x) * share,
-    y, // Steady, so the waves are easy to see.
-    z + (boatZ - z) * share,
-  ];
 }

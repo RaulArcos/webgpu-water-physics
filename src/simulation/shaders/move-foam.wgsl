@@ -86,6 +86,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
   // Spray over the edge of the tank falls back along the wall. The top is open.
   let limit = vec3f(size.x, 1e6, size.z) - WALL_MARGIN;
+  // An endless sea has no walls to stop at. What the tank leaves behind is gone.
+  if (params.isEndless == 1 && any(bubble.position.xz != clamp(bubble.position.xz, vec2f(0.0), size.xz))) {
+    bubble.life = 0.0;
+  }
   bubble.position = clamp(bubble.position, vec3f(WALL_MARGIN), limit);
 
   // Under water, bubbles cannot pop.

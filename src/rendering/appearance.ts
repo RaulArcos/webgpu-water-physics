@@ -12,8 +12,13 @@ export interface AppearanceOptions {
   colliderColor?: string;
   /** How white the foam and spray are. 1 is normal and 0 turns them off. */
   foam?: number;
-  /** `transparent` lets the page show through the canvas. */
+  /** `transparent` lets the page show through the canvas, and `sky` draws what the water reflects. */
   background?: string;
+  /**
+   * Metres at which things have mostly faded into the background, or 0 for never. By default, only an
+   * `endless` sea has haze, just enough to hide where it stops.
+   */
+  haze?: number;
 }
 
 /** Appearance in the linear units the shaders use. */
@@ -24,6 +29,9 @@ export interface ResolvedAppearance {
   readonly solid: Vec3;
   readonly foam: number;
   readonly background: readonly [number, number, number, number];
+  readonly showsSky: boolean;
+  /** Null to leave it to the renderer. */
+  readonly haze: number | null;
 }
 
 /** Share of the water color that it gives off itself, from light bouncing around inside. */
@@ -40,7 +48,9 @@ export function resolveAppearance(
     colliderColor = '#e2572b',
     foam = 1,
     background = 'transparent',
+    haze,
   } = options;
+  const hasColor = background !== 'transparent' && background !== 'sky';
   const water = parseColor(waterColor);
   // Beer-Lambert: transmitted = exp(-absorption * distance), solved for absorption.
   const absorb = (channel: number) => -Math.log(Math.max(channel, 1e-3)) / clarity;
@@ -54,6 +64,8 @@ export function resolveAppearance(
     floor: floorColor === null ? null : parseColor(floorColor),
     solid: parseColor(colliderColor),
     foam: Math.max(foam, 0),
-    background: background === 'transparent' ? [0, 0, 0, 0] : [...parseColor(background), 1],
+    background: hasColor ? [...parseColor(background), 1] : [0, 0, 0, 0],
+    showsSky: background === 'sky',
+    haze: haze === undefined ? null : Math.max(haze, 0),
   };
 }

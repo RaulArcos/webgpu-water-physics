@@ -13,7 +13,7 @@ fn vertexMain(
 ) -> HeightVertex {
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   let index = drawnParticle(instance);
-  let center = drawnPosition(particlePosition(index), particleVelocity(index)) - frame.tankMin;
+  let center = drawnWaterPosition(particlePosition(index), particleVelocity(index)) - frame.tankMin;
   // Spray would show up as spikes, so only water that belongs to a body counts.
   let isBody = particleDensity(index) > 0.6 * PARTICLES_PER_CELL;
   let radius = select(0.0, frame.particleRadius, isBody);

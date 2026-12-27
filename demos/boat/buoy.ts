@@ -9,6 +9,10 @@ import {
 const CHAIN = 8;
 const FENDER = 400;
 
+export function createBuoy(position: Vec3): SphereCollider {
+  return { shape: 'sphere', position, radius: 0.16, density: 300, color: '#e8b13a' };
+}
+
 /**
  * Keeps a buoy near its anchor and out of the boat. The engine lets solids pass through each other,
  * so the boat has to push the buoy aside here.

@@ -1,4 +1,4 @@
-// Step 3 of 4: floating solids react to the water, fall, turn and bounce off the tank.
+// Step 3 of 4: floating solids react to the water, fall, turn and bounce off the tank, if it has walls.
 
 @group(0) @binding(0) var<uniform> params: SimulationParams;
 @group(0) @binding(1) var<storage, read_write> colliders: array<Collider, MAX_COLLIDERS>;
@@ -46,9 +46,14 @@ fn reach(collider: Collider) -> vec3f {
   if (collider.shape == SHAPE_SPHERE) {
     return collider.extent;
   }
-  return abs(rotate(collider.rotation, vec3f(collider.extent.x, 0.0, 0.0))) +
-    abs(rotate(collider.rotation, vec3f(0.0, collider.extent.y, 0.0))) +
-    abs(rotate(collider.rotation, vec3f(0.0, 0.0, collider.extent.z)));
+  let x = rotate(collider.rotation, vec3f(collider.extent.x, 0.0, 0.0));
+  let y = rotate(collider.rotation, vec3f(0.0, collider.extent.y, 0.0));
+  let z = rotate(collider.rotation, vec3f(0.0, 0.0, collider.extent.z));
+  if (isBoat(collider.shape)) {
+    // Hulls are round, without the corners of a box that would touch the floor when they tilt.
+    return sqrt(x * x + y * y + z * z);
+  }
+  return abs(x) + abs(y) + abs(z);
 }
 
 @compute @workgroup_size(MAX_COLLIDERS)
@@ -75,6 +80,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   collider.center += collider.velocity;
   collider.rotation = turned(collider.rotation, collider.angularVelocity);
 
+  // An endless sea has no bottom for solids either, so nothing floating can run aground.
+  if (params.isEndless == 1) {
+    storeCollider(index, collider);
+    return;
+  }
   let size = params.worldSize;
   let margin = min(reach(collider), 0.5 * size);
   let inside = clamp(collider.center, margin, size - margin);

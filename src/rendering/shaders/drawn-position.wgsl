@@ -18,3 +18,17 @@ fn drawnPosition(position: vec3f, velocity: vec3f) -> vec3f {
   }
   return world;
 }
+
+// Cells by which particles sink at the very edge of the window.
+const SINK = 1.5;
+
+// The same for particles. Towards the sea they dive under its surface, see sea-surface.wgsl.
+fn drawnWaterPosition(position: vec3f, velocity: vec3f) -> vec3f {
+  var world = drawnPosition(position, velocity);
+  if (frame.seaDepth > 0.0) {
+    let uv = (world.xz - frame.tankMin.xz) / (frame.tankMax.xz - frame.tankMin.xz);
+    let share = textureSampleLevel(seaMap, seaSampler, uv, 0.0).a;
+    world.y -= SINK * (1.0 - smoothstep(0.0, 0.5, share)) * frame.cellSize;
+  }
+  return world;
+}

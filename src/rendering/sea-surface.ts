@@ -1,8 +1,21 @@
+import type { SimulationConfig } from '../simulation/config';
 import type { FluidSimulation } from '../simulation/fluid-simulation';
 import { FrameLayout } from './layouts';
 import type { SeaInputs } from './particle-inputs';
 import { bindResources, createPassPipeline, type Draw } from './pipelines';
+import { swellStructWgsl } from '../simulation/layouts';
+import swellWgsl from '../simulation/shaders/swell.wgsl?raw';
 import seaSurfaceWgsl from './shaders/sea-surface.wgsl?raw';
+
+/** Quads on each side of an endless sea that carry on beyond the part that is simulated. */
+const OUTER_RINGS = 48;
+/** How far they reach, relative to the longer side of that part. */
+const OUTER_REACH = 2;
+
+/** Distance in metres from the middle of an endless sea to where its surface stops. */
+export function endlessReach({ tank }: SimulationConfig): number {
+  return Math.max(tank.width, tank.depth) * (0.5 + OUTER_REACH);
+}
 
 export interface SeaSurfaceOptions {
   readonly format: GPUTextureFormat;
@@ -19,23 +32,30 @@ export function createSeaDraw(
   { format, depthFormat, fromAbove }: SeaSurfaceOptions,
 ): Draw | null {
   if (!sea) return null;
+  const rings = config.sea?.isEndless && !fromAbove ? OUTER_RINGS : 0;
+  const [width, , depth] = config.worldSize;
   const pipeline = createPassPipeline(device, {
     label: 'sea surface',
-    code: [FrameLayout.wgsl, seaSurfaceWgsl],
+    code: [FrameLayout.wgsl, swellStructWgsl, swellWgsl, seaSurfaceWgsl],
     geometry: 'quads',
     target: { format },
     depthFormat,
-    constants: { fromAbove: Number(fromAbove) },
+    constants: {
+      fromAbove: Number(fromAbove),
+      outerRings: rings,
+      outerReach: OUTER_REACH * Math.max(width, depth),
+    },
   });
-  const [width, , depth] = config.worldSize;
+  const surface = (width + 2 * rings) * (depth + 2 * rings);
+  const sides = rings > 0 ? 0 : 2 * (width + depth);
   return {
     pipeline,
     bindings: bindResources(device, pipeline, [
       { buffer: frameBuffer },
       inputs.map,
       inputs.sampler,
+      { buffer: sea.swells },
     ]),
-    // The surface, and the four sides of the tank.
-    quads: width * depth + 2 * (width + depth),
+    quads: surface + sides,
   };
 }

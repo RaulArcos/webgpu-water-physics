@@ -28,6 +28,8 @@ fn surfaceDepth(position: vec2f) -> f32 {
     max(select(0.0, depths.x, weights.x == largest), select(0.0, depths.y, weights.y == largest)),
     max(select(0.0, depths.z, weights.z == largest), select(0.0, depths.w, weights.w == largest)),
   );
-  let same = weights * vec4f(abs(depths - main) < vec4f(2.0 * frame.cellSize));
+  // Seen at a low angle, far water differs a lot from one pixel to the next.
+  let reach = 2.0 * frame.cellSize + 0.015 * main;
+  let same = weights * vec4f(abs(depths - main) < vec4f(reach));
   return dot(same, depths) / dot(same, vec4f(1.0));
 }

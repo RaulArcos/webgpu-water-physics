@@ -3,6 +3,7 @@ import type { LivePerformanceOptions } from '../performance';
 import type { FluidSimulation } from '../simulation/fluid-simulation';
 import { colliderStructWgsl, MAX_COLLIDERS } from '../simulation/layouts';
 import colliderWgsl from '../simulation/shaders/collider.wgsl?raw';
+import { subtract, type Vec3 } from '../math/vec3';
 import type { ResolvedAppearance } from './appearance';
 import { Caustics } from './caustics';
 import { parseColor } from './color';
@@ -11,7 +12,7 @@ import { FrameLayout } from './layouts';
 import type { CameraFrame } from './orbit-camera';
 import { createParticleInputs, type ParticleInputs, type SeaInputs } from './particle-inputs';
 import { bindResources, createPassPipeline, drawPass, TextureSet, type Draw } from './pipelines';
-import { createSeaDraw } from './sea-surface';
+import { createSeaDraw, endlessReach } from './sea-surface';
 import boatWgsl from './shaders/boat.wgsl?raw';
 import cameraRayWgsl from './shaders/camera-ray.wgsl?raw';
 import compositeWgsl from './shaders/composite.wgsl?raw';
@@ -31,6 +32,8 @@ const SMOOTHING_ITERATIONS = 3;
 const THICKNESS_DOWNSCALE = 2;
 const THICKNESS_RADIUS_SCALE = 1.8;
 const TILES_ACROSS = 8;
+/** Metres. Stands in for a sea without end. */
+const ENDLESS = 1e4;
 /** Relative to the tank height. */
 const FLOOR_THICKNESS = 0.05;
 
@@ -82,6 +85,7 @@ export class WaterRenderer {
   readonly #colorBuffer: GPUBuffer;
   /** Stands in for the sea when there is none. */
   readonly #noSea: GPUTexture;
+  readonly #seaMap: GPUTextureView;
   readonly #sea: Draw | null;
   readonly #sampler: GPUSampler;
   readonly #pipelines: Pipelines;
@@ -92,6 +96,8 @@ export class WaterRenderer {
   #targets: Targets | null = null;
   #performance: RenderPerformance;
   #framesUntilCaustics = 0;
+  /** Where the tank was when the caustics were drawn, which they are attached to. */
+  #causticsDrift: Vec3 = [0, 0, 0];
   #defaultColor: ResolvedAppearance['solid'] = [0, 0, 0];
 
   constructor(
@@ -121,8 +127,9 @@ export class WaterRenderer {
       format: 'rgba16float',
       usage: GPUTextureUsage.TEXTURE_BINDING,
     });
+    this.#seaMap = (simulation.sea?.map ?? this.#noSea).createView();
     const sea: SeaInputs = {
-      map: (simulation.sea?.map ?? this.#noSea).createView(),
+      map: this.#seaMap,
       sampler: this.#sampler,
     };
     const particles = createParticleInputs(simulation, this.#frameBuffer, sea);
@@ -153,15 +160,19 @@ export class WaterRenderer {
     this.#performance = value;
   }
 
-  /** `ahead` is the time since the last substep, in substeps. */
+  /**
+   * `camera` counts from `simulation.drift`. `ahead` is the time since the last substep, in substeps.
+   */
   render(encoder: GPUCommandEncoder, camera: CameraFrame, ahead: number): void {
     const output = this.#context.getCurrentTexture();
     const targets = this.#resize(output.width, output.height);
     this.#uploadFrame(camera, output, ahead);
 
-    const { particleCount, surface, surfaceIsCurrent, foam } = this.#simulation;
+    const { particleCount, surface, surfaceIsCurrent, foam, drift } = this.#simulation;
     const visible = surfaceIsCurrent ? surface.buffer : particleCount;
-    if (this.#framesUntilCaustics-- <= 0) {
+    const hasMoved = drift.some((metres, axis) => metres !== this.#causticsDrift[axis]);
+    if (this.#framesUntilCaustics-- <= 0 || hasMoved) {
+      this.#causticsDrift = drift;
       this.#framesUntilCaustics = this.#performance.causticsInterval - 1;
       this.#caustics.render(encoder, visible);
     }
@@ -209,7 +220,9 @@ export class WaterRenderer {
   }
 
   setAppearance(appearance: ResolvedAppearance): void {
-    const { tank } = this.#simulation.config;
+    const { config } = this.#simulation;
+    const { tank, sea } = config;
+    const defaultHaze = sea?.isEndless ? endlessReach(config) : 0;
     this.#defaultColor = appearance.solid;
     this.#frame.set(0, {
       floorThickness: appearance.floor ? tank.height * FLOOR_THICKNESS : 0,
@@ -218,25 +231,34 @@ export class WaterRenderer {
       scatter: appearance.scatter,
       background: appearance.background,
       foamAmount: appearance.foam,
+      haze: appearance.haze ?? defaultHaze,
+      showsSky: appearance.showsSky ? 1 : 0,
     });
   }
 
   /** Fills in the part of the frame uniforms that never changes. */
   #setConstants(): void {
-    const { tank, tankOrigin, cellSize, particleSpacing } = this.#simulation.config;
+    const { tank, tankOrigin, cellSize, particleSpacing, sea } = this.#simulation.config;
+    const tankMax: Vec3 = [tank.width / 2, tank.height, tank.depth / 2];
+    const isEndless = sea?.isEndless ?? false;
     const particleRadius = particleSpacing * PARTICLE_RADIUS;
     this.#frame.set(0, {
       particleRadius,
       cellSize,
       thicknessScale: particleSpacing ** 3 / ((4 / 3) * Math.PI * particleRadius ** 3),
       tankMin: tankOrigin,
-      tankMax: [tank.width / 2, tank.height, tank.depth / 2],
-      tileSize: Math.max(tank.width, tank.depth) / TILES_ACROSS,
+      tankMax,
+      boundsMin: isEndless ? [-ENDLESS, 0, -ENDLESS] : tankOrigin,
+      boundsMax: isEndless ? [ENDLESS, tank.height, ENDLESS] : tankMax,
+      // A seabed has no tiles.
+      tileSize: isEndless ? 0 : Math.max(tank.width, tank.depth) / TILES_ACROSS,
     });
   }
 
   #uploadFrame(camera: CameraFrame, output: GPUTexture, ahead: number): void {
-    const { min, max } = this.#simulation.coveredArea;
+    const { coveredArea, drift, config } = this.#simulation;
+    const min = subtract(coveredArea.min, drift);
+    const max = subtract(coveredArea.max, drift);
     this.#frame.set(0, {
       view: camera.view,
       projection: camera.projection,
@@ -250,6 +272,7 @@ export class WaterRenderer {
       usesSurfaceList: this.#simulation.surfaceIsCurrent ? 1 : 0,
       windowMin: [min[0], min[2]],
       windowMax: [max[0], max[2]],
+      driftCells: [Math.round(drift[0] / config.cellSize), Math.round(drift[2] / config.cellSize)],
     });
     this.#device.queue.writeBuffer(this.#frameBuffer, 0, this.#frame.data);
     this.#simulation.colliders.slots.forEach((collider, index) => {
@@ -300,6 +323,7 @@ export class WaterRenderer {
         this.#caustics.output,
         { buffer: this.#colorBuffer },
         foam,
+        this.#seaMap,
       ]),
     };
     return this.#targets;

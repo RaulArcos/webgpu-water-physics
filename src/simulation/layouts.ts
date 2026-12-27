@@ -52,7 +52,29 @@ export const SimulationParams = defineStruct('SimulationParams', {
   unsquashedDepth: 'f32',
   /** The sideways part of gravity, which moves the sea. */
   tilt: 'vec2f',
+  /** 1 if the tank has no walls and travels through an endless sea, see drift.ts. */
+  isEndless: 'u32',
+  /** Cells that the tank moved since the last frame. */
+  shift: 'vec3i',
+  /** Where the lowest cell of the tank is stored in the grid and in the sea, which both wrap around. */
+  gridOffset: 'vec3u',
+  seaOffset: 'vec2u',
 });
+
+/** One of the waves of `packSwells`. */
+export const SwellLayout = defineStruct('SwellWave', {
+  /** Change of the angle per cell along x and z. */
+  slope: 'vec2f',
+  /** Angle at the corner of the tank. */
+  phase: 'f32',
+  /** Change of the angle per substep. */
+  frequency: 'f32',
+  /** Cells. */
+  amplitude: 'f32',
+  steepness: 'f32',
+});
+
+export const MAX_SWELLS = 8;
 
 /** One patch of foam, droplet of spray or cloud of bubbles. */
 export const FoamLayout = defineStruct('FoamParticle', {
@@ -86,6 +108,8 @@ export const ColliderLayout = defineStruct('Collider', {
   twist: 'vec3f',
   /** Height of the sea's waves here, then their slope along x and z. */
   lift: 'vec3f',
+  /** Change of `lift` per substep. */
+  rise: 'vec3f',
 });
 
 export const MAX_COLLIDERS = 16;
@@ -100,4 +124,5 @@ export const colliderStructWgsl =
   ColliderLayout.wgsl +
   loadFunction(ColliderLayout, 'colliders') +
   `const MAX_COLLIDERS = ${MAX_COLLIDERS};\n`;
+export const swellStructWgsl = `${SwellLayout.wgsl}const MAX_SWELLS = ${MAX_SWELLS}u;\n`;
 export const storeColliderWgsl = storeFunction(ColliderLayout, 'colliders');

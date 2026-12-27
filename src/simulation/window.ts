@@ -8,9 +8,9 @@ export interface GridWindow {
   readonly openSides: readonly [number, number, number, number];
 }
 
-/** Puts the middle of the grid as close as possible to a point of the tank floor, in metres. */
+/** Puts the middle of the grid as close as possible to a point, in metres from the middle of the tank. */
 export function placeWindow(
-  { gridSize, worldSize, tankOrigin, cellSize }: SimulationConfig,
+  { gridSize, worldSize, tankOrigin, cellSize, sea }: SimulationConfig,
   center: readonly [x: number, z: number],
 ): GridWindow {
   const place = (axis: 0 | 2, position: number) => {
@@ -19,7 +19,7 @@ export function placeWindow(
   };
   const x = place(0, center[0]);
   const z = place(2, center[1]);
-  const isOpen = (condition: boolean) => (condition ? 1 : 0);
+  const isOpen = (condition: boolean) => (condition || sea?.isEndless ? 1 : 0);
   return {
     origin: [x, 0, z],
     openSides: [

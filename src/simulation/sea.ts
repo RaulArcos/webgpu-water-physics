@@ -1,5 +1,5 @@
 import type { SimulationConfig } from './config';
-import { colliderStructWgsl } from './layouts';
+import { colliderStructWgsl, MAX_SWELLS, SwellLayout, swellStructWgsl } from './layouts';
 import type { ParticleFormat } from './particle-format';
 import colliderWgsl from './shaders/collider.wgsl?raw';
 import columnsWgsl from './shaders/columns.wgsl?raw';
@@ -12,6 +12,7 @@ import seaSolidsWgsl from './shaders/sea-solids.wgsl?raw';
 import seaTakeOverWgsl from './shaders/sea-take-over.wgsl?raw';
 import seaWgsl from './shaders/sea.wgsl?raw';
 import stirWgsl from './shaders/stir.wgsl?raw';
+import swellWgsl from './shaders/swell.wgsl?raw';
 import windowWgsl from './shaders/window.wgsl?raw';
 import { createStage, runStage, type Stage } from './stage';
 
@@ -43,7 +44,10 @@ export class Sea {
   /** Height and its change per substep for every cell of the tank. See sea.wgsl. */
   readonly heights: GPUBuffer;
   readonly #columns: GPUBuffer;
-  readonly #flows: GPUBuffer;
+  /** Speeds between cells. See sea-flows.wgsl. */
+  readonly flows: GPUBuffer;
+  /** Waves that cross the whole sea, from `packSwells`. */
+  readonly swells: GPUBuffer;
   readonly #moveWindow: Stage;
   readonly #takeOver: Stage;
   readonly #moveFlows: Stage;
@@ -67,7 +71,12 @@ export class Sea {
       });
     this.#columns = createBuffer('water columns', this.#columnCount * COLUMN_BYTES);
     this.heights = createBuffer('sea heights', this.#cellCount * HEIGHT_BYTES);
-    this.#flows = createBuffer('sea flows', this.#cellCount * FLOW_BYTES);
+    this.flows = createBuffer('sea flows', this.#cellCount * FLOW_BYTES);
+    this.swells = device.createBuffer({
+      label: 'swells',
+      size: SwellLayout.size * MAX_SWELLS,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
     this.map = device.createTexture({
       label: 'sea map',
       size: [worldSize[0], worldSize[2]],
@@ -76,6 +85,7 @@ export class Sea {
     });
 
     const common = [windowWgsl, seaWgsl];
+    const swell = swellStructWgsl + swellWgsl;
     this.#moveWindow = createStage(
       device,
       'move window',
@@ -86,25 +96,25 @@ export class Sea {
       device,
       'sea takes over',
       [...common, columnsWgsl, seaTakeOverWgsl],
-      [params, this.#columns, this.heights, this.#flows],
+      [params, this.#columns, this.heights, this.flows],
     );
     this.#moveFlows = createStage(
       device,
       'sea flows',
       [...common, columnsWgsl, stirWgsl, seaFlowsWgsl],
-      [params, this.#columns, this.heights, this.#flows],
+      [params, this.#columns, this.heights, this.flows],
     );
     this.#moveHeights = createStage(
       device,
       'sea heights',
       [...common, columnsWgsl, seaHeightsWgsl],
-      [params, this.#columns, this.#flows, this.heights],
+      [params, this.#columns, this.flows, this.heights],
     );
     this.#moveSolids = createStage(
       device,
       'sea solids',
-      [...common, colliderStructWgsl, colliderWgsl, seaSolidsWgsl],
-      [params, colliders, this.heights],
+      [...common, swell, colliderStructWgsl, colliderWgsl, seaSolidsWgsl],
+      [params, colliders, this.heights, this.swells],
     );
     this.#measureColumns = createStage(
       device,
@@ -115,8 +125,8 @@ export class Sea {
     this.#drawMap = createStage(
       device,
       'sea map',
-      [...common, columnsWgsl, seaMapWgsl],
-      [params, this.#columns, this.heights, this.map.createView()],
+      [...common, columnsWgsl, swell, seaMapWgsl],
+      [params, this.#columns, this.heights, this.swells, this.map.createView()],
     );
   }
 
@@ -140,12 +150,13 @@ export class Sea {
 
   clear(): void {
     const encoder = this.#device.createCommandEncoder({ label: 'clear sea' });
-    for (const buffer of [this.#columns, this.heights, this.#flows]) encoder.clearBuffer(buffer);
+    for (const buffer of [this.#columns, this.heights, this.flows]) encoder.clearBuffer(buffer);
     this.#device.queue.submit([encoder.finish()]);
   }
 
   destroy(): void {
-    for (const buffer of [this.#columns, this.heights, this.#flows]) buffer.destroy();
+    for (const buffer of [this.#columns, this.heights, this.flows]) buffer.destroy();
+    this.swells.destroy();
     this.map.destroy();
   }
 }

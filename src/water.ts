@@ -15,6 +15,7 @@ import {
 import { resolveAppearance, type AppearanceOptions } from './rendering/appearance';
 import { OrbitCamera, type CameraOptions } from './rendering/orbit-camera';
 import { ResolutionGovernor } from './rendering/resolution-governor';
+import { endlessReach } from './rendering/sea-surface';
 import { WaterRenderer } from './rendering/water-renderer';
 import type { Collider } from './simulation/collider';
 import {
@@ -30,6 +31,7 @@ import { FixedStepClock } from './simulation/fixed-step-clock';
 import { FluidSimulation } from './simulation/fluid-simulation';
 import { particleFormat } from './simulation/particle-format';
 import { fillBox, type Box } from './simulation/seeding';
+import type { Swell } from './simulation/swell';
 
 /**
  * The part of the tank that is made of particles. The rest is a flat wave surface, which costs almost
@@ -88,6 +90,14 @@ export interface WaterOptions {
    * are then about that part. Needs `fill` to be a number, and does not work with `stream`.
    */
   detailArea?: DetailArea;
+  /**
+   * A sea without walls. `tank` is then the part around `detailArea` where waves and wakes are
+   * simulated, and it moves along with `water.detailCenter` for as far as you like. Beyond it, only
+   * `swell` goes on, up to the horizon. Tilting gravity does nothing here.
+   */
+  endless?: boolean;
+  /** Waves that come from far away. At most 8. Needs a `detailArea`. */
+  swell?: readonly Swell[];
   camera?: CameraOptions;
   interaction?: InteractionOptions;
   /** Start running right away. */
@@ -160,9 +170,11 @@ export class Water {
   readonly #frameCallbacks = new Set<FrameCallback>();
   readonly #fill: number | readonly Box[];
   readonly #pixelRatio: number;
+  readonly #startCenter: readonly [x: number, z: number];
   readonly #governor = new ResolutionGovernor();
   #performance: ResolvedPerformance;
   #detailCenter: readonly [x: number, z: number];
+  #swell: readonly Swell[];
   #appearance: AppearanceOptions;
   #gravity: Vec3;
   #stream: number | null;
@@ -180,12 +192,19 @@ export class Water {
     if (!(realTimeFps > 0)) {
       throw new WaterError('invalid-option', 'realTimeFps must be greater than 0');
     }
+    if (options.endless && !options.detailArea) {
+      throw new WaterError('invalid-option', 'endless needs a detailArea');
+    }
+    if (options.swell?.length && !options.detailArea) {
+      throw new WaterError('invalid-option', 'swell needs a detailArea');
+    }
     const tank = options.tank ?? DEFAULT_TANK;
     const performance = resolvePerformance(options.performance);
     const window = detailWindow(options, tank, fill);
     const config = createSimulationConfig({
       tank,
       window,
+      isEndless: options.endless ?? false,
       cells: chooseCellCount(options, { ...tank, ...window }, fill),
       stepSize: performance.stepSize,
       maxWaterDepth: resolveWaterDepth(performance.maxWaterDepth, tank, fill),
@@ -201,7 +220,8 @@ export class Water {
       throw new WaterError('invalid-option', 'This GPU cannot hold that many particles');
     }
     this.#performance = performance;
-    this.#detailCenter = options.detailArea?.center ?? [0, 0];
+    this.#startCenter = this.#detailCenter = options.detailArea?.center ?? [0, 0];
+    this.#swell = options.swell ?? [];
     this.#appearance = options.appearance ?? {};
     const appearance = resolveAppearance(this.#appearance, config.tank.height);
 
@@ -230,14 +250,23 @@ export class Water {
     this.#fill =
       typeof fill === 'number' ? fill : fill.map((box) => clampBox(box, tankMin, tankMax));
 
-    this.camera = new OrbitCamera(tankMin, tankMax, options.camera);
     this.#simulation = new FluidSimulation(device, config, performance);
     this.#simulation.moveWindow(this.#detailCenter);
+    // Without walls, there is only the detail area to keep in view.
+    const isEndless = config.sea?.isEndless ?? false;
+    const view = isEndless ? this.#simulation.coveredArea : { min: tankMin, max: tankMax };
+    this.camera = new OrbitCamera(
+      view.min,
+      view.max,
+      options.camera,
+      isEndless ? { viewDistance: 2 * endlessReach(config) } : {},
+    );
     this.#simulation.foam.enabled = appearance.foam > 0;
     this.#renderer = new WaterRenderer(context, format, this.#simulation, appearance, performance);
     this.#applyPerformance();
     this.#clock = new FixedStepClock(config.timeStep, 1 / realTimeFps);
-    this.#controls = new PointerControls(canvas, this.camera, tankMin, tankMax, {
+    const bounds = () => (isEndless ? this.#simulation.coveredArea : view);
+    this.#controls = new PointerControls(canvas, this.camera, bounds, {
       stir: options.interaction?.stir ?? true,
       orbit: options.interaction?.orbit ?? true,
     });
@@ -308,7 +337,10 @@ export class Water {
     this.#applyPerformance();
   }
 
-  /** Middle of the `detailArea` on the floor. Set it every frame to follow something. */
+  /**
+   * Middle of the `detailArea` on the floor. Set it every frame to follow something. `reset` puts it
+   * back to where it started.
+   */
   get detailCenter(): readonly [x: number, z: number] {
     return this.#detailCenter;
   }
@@ -316,6 +348,15 @@ export class Water {
   set detailCenter(center: readonly [x: number, z: number]) {
     this.#detailCenter = center;
     this.#simulation.moveWindow(center);
+  }
+
+  get swell(): readonly Swell[] {
+    return this.#swell;
+  }
+
+  /** Heights can change smoothly. A new length or direction makes the waves jump. */
+  set swell(value: readonly Swell[]) {
+    this.#swell = value;
   }
 
   get particleCount(): number {
@@ -344,6 +385,7 @@ export class Water {
     const random = createRandom(1);
     this.#startTime = this.#time;
     this.#simulation.clear();
+    this.detailCenter = this.#startCenter;
     this.#simulation.colliders.reset();
     for (const box of this.#startingWater()) {
       this.#simulation.addParticles(fillBox(box, this.#simulation.config.particleSpacing, random), [
@@ -400,6 +442,7 @@ export class Water {
     const isSettled = this.#time - this.#startTime > SETTLE_SECONDS;
     this.#simulation.foam.spawns = isSettled || typeof this.#fill !== 'number';
     this.#simulation.setGravity(this.#gravity);
+    this.#simulation.setSwells(this.#swell);
     this.#simulation.setStream(this.#stream ?? 0);
     this.#simulation.setStir(this.#controls.stir(elapsed));
     this.#simulation.setColliders(this.colliders, elapsed);
@@ -433,7 +476,8 @@ export class Water {
   }
 
   #render(encoder: GPUCommandEncoder): void {
-    const camera = this.camera.frame(this.#canvas.width / this.#canvas.height);
+    const aspect = this.#canvas.width / this.#canvas.height;
+    const camera = this.camera.frame(aspect, this.#simulation.drift);
     this.#renderer.render(encoder, camera, this.#performance.smoothMotion ? this.#clock.ahead : 0);
   }
 

@@ -22,6 +22,8 @@ export const QUALITY_CELLS: Record<Quality, number> = {
 const MIN_CELLS = 4;
 /** Narrowest edge between particles and sea that hides the seam. */
 const MIN_EDGE_CELLS = 3;
+/** Least sea on each side of the window in an endless sea. Leaves room to move and to calm waves. */
+const MIN_ENDLESS_MARGIN_CELLS = 40;
 
 /** Particles in a cell of undisturbed water. */
 export const PARTICLES_PER_CELL = 4;
@@ -64,6 +66,8 @@ export interface SimulationOptions {
   readonly maxWaterDepth?: number;
   /** Fill only part of the tank with particles, and the rest with a flat sea. */
   readonly window?: WindowOptions;
+  /** Lets the tank travel with the window through a sea without walls. Needs `window`. */
+  readonly isEndless?: boolean;
 }
 
 /** In metres. */
@@ -91,7 +95,7 @@ export interface SimulationConfig {
   /** Size of the whole tank in cells. Larger than the grid if there is a sea. */
   readonly worldSize: Vec3;
   /** Null if the grid covers the whole tank. Otherwise in cells. */
-  readonly sea: { readonly edgeWidth: number } | null;
+  readonly sea: { readonly edgeWidth: number; readonly isEndless: boolean } | null;
   readonly maxParticles: number;
   /** Kinematic viscosity at the start, in m²/s. */
   readonly viscosity: number;
@@ -128,8 +132,14 @@ export function createSimulationConfig(options: SimulationOptions): SimulationCo
   const volume = covered.width * requested.height * covered.depth;
   const cellSize = Math.cbrt(volume / cellBudget);
   const cells = (size: number) => Math.max(MIN_CELLS, Math.round(size / cellSize));
-  const worldSize: Vec3 = [cells(requested.width), cells(requested.height), cells(requested.depth)];
-  const gridSize: Vec3 = [cells(covered.width), worldSize[1], cells(covered.depth)];
+  const gridSize: Vec3 = [cells(covered.width), cells(requested.height), cells(covered.depth)];
+  const isEndless = window !== undefined && (options.isEndless ?? false);
+  const margin = isEndless ? 2 * MIN_ENDLESS_MARGIN_CELLS : 0;
+  const worldSize: Vec3 = [
+    Math.max(cells(requested.width), gridSize[0] + margin),
+    gridSize[1],
+    Math.max(cells(requested.depth), gridSize[2] + margin),
+  ];
   const [width, height, depth] = scale(worldSize, cellSize);
   const tank: TankSize = { width, height, depth };
 
@@ -150,6 +160,7 @@ export function createSimulationConfig(options: SimulationOptions): SimulationCo
     sea: window
       ? {
           edgeWidth: Math.max(window.edge / cellSize, MIN_EDGE_CELLS),
+          isEndless,
         }
       : null,
     maxParticles: Math.min(

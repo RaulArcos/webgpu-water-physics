@@ -1,0 +1,16 @@
+.trip {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0 0 12px;
+}
+
+.trip dt {
+  color: var(--muted);
+}
+
+.trip dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

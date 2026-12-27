@@ -1,4 +1,10 @@
-import { createWater, type DetailArea, type Water, type WaterOptions } from 'webgpu-water-physics';
+import {
+  createWater,
+  type DetailArea,
+  type PerformanceOptions,
+  type Water,
+  type WaterOptions,
+} from 'webgpu-water-physics';
 import { checkSpeed, isPhone, startingParticles } from './device-speed';
 import { Panel, type Settings } from './panel';
 import { showError } from './show-error';
@@ -17,6 +23,11 @@ export interface Demo {
   options: (particles: number, detailArea: DetailArea | undefined) => WaterOptions;
   /** Offers to use particles in only this part of the tank. Phones start with that. */
   detailArea?: DetailArea;
+  /** Computers start with this. Phones always start with `speed`. */
+  performance?: PerformanceOptions;
+  /** Metres of water that light gets through. */
+  clarity?: number;
+  color?: string;
   onStart?: (water: Water) => void;
 }
 
@@ -61,11 +72,11 @@ export async function runDemo(demo: Demo): Promise<void> {
       particles: startingParticles(demo.particles),
       gravity: 9.81,
       viscosity: 1e-6,
-      clarity: 1.8,
+      clarity: demo.clarity ?? 1.8,
       foam: 1,
-      color: '#5aa9b8',
+      color: demo.color ?? '#5aa9b8',
       performance: {
-        options: { preset: isPhone ? 'speed' : 'quality' },
+        options: isPhone ? { preset: 'speed' } : (demo.performance ?? { preset: 'quality' }),
         ...(detailArea && { detailArea: isPhone }),
       },
     },

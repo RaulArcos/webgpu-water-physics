@@ -25,12 +25,26 @@ fn seaSize() -> vec2i {
 }
 
 fn seaIndex(cell: vec2i) -> u32 {
-  let inside = clamp(cell, vec2i(0), seaSize() - 1);
-  return u32(inside.x + inside.y * seaSize().x);
+  let inside = vec2u(clamp(cell, vec2i(0), seaSize() - 1));
+  let stored = (inside + params.seaOffset) % vec2u(seaSize());
+  return stored.x + stored.y * u32(seaSize().x);
 }
 
 fn seaCell(index: u32) -> vec2i {
-  return vec2i(i32(index) % seaSize().x, i32(index) / seaSize().x);
+  let size = vec2u(seaSize());
+  let stored = vec2u(index % size.x, index / size.x);
+  return vec2i((stored + size - params.seaOffset) % size);
+}
+
+// Share of the waves kept per substep. An endless sea has no walls, so waves have to end before they
+// reach the edge of what is simulated, or they would come back.
+const CALM_CELLS = 32.0;
+const CALMING = 0.06;
+
+fn calming(cell: vec2i) -> f32 {
+  let toEdge = min(cell, seaSize() - 1 - cell);
+  let outer = 1.0 - min(f32(min(toEdge.x, toEdge.y)) / CALM_CELLS, 1.0);
+  return select(1.0, 1.0 - CALMING * outer * outer, params.isEndless == 1);
 }
 
 fn isInWindow(cell: vec2i, origin: vec3i) -> bool {
@@ -39,7 +53,7 @@ fn isInWindow(cell: vec2i, origin: vec3i) -> bool {
 }
 
 fn columnIndex(cell: vec2i) -> u32 {
-  let stored = vec2u(cell) % params.gridSize.xz;
+  let stored = (vec2u(cell) + params.gridOffset.xz) % params.gridSize.xz;
   return stored.x + stored.y * params.gridSize.x;
 }
 

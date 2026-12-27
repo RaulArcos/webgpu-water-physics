@@ -1,6 +1,6 @@
 import { StructArray } from '../gpu/struct';
 import { angularVelocity, NO_ROTATION, type Quaternion } from '../math/quaternion';
-import { length, scale, subtract, type Vec3 } from '../math/vec3';
+import { add, length, scale, subtract, type Vec3 } from '../math/vec3';
 import { colliderExtent, massProperties, shapeId, type Collider } from './collider';
 import { PARTICLES_PER_CELL, type SimulationConfig } from './config';
 import { ColliderLayout, MAX_COLLIDERS } from './layouts';
@@ -36,6 +36,8 @@ export class ColliderSet {
   readonly #readback: GPUBuffer;
   readonly #slots: (Slot | null)[] = Array.from({ length: MAX_COLLIDERS }, () => null);
   #reading = false;
+  /** How far the tank has moved from where it started, in metres. */
+  #drift: Vec3 = NONE;
   /** Goes up whenever a pose is set from here, so older readbacks can be ignored. */
   #revision = 0;
 
@@ -98,6 +100,17 @@ export class ColliderSet {
     });
   }
 
+  /** Call when the tank moves and the GPU shifts its copy of the colliders by as much. */
+  set drift(value: Vec3) {
+    this.#drift = value;
+  }
+
+  /** Puts the tank somewhere else without help from the GPU. */
+  jump(drift: Vec3): void {
+    this.#drift = drift;
+    this.#slots.forEach((_, index) => this.#upload(index, NONE, NONE));
+  }
+
   /** Puts floating colliders back where they started. */
   reset(): void {
     this.#slots.forEach((slot, index) => {
@@ -118,12 +131,13 @@ export class ColliderSet {
     if (this.#reading || !this.#slots.some((slot) => slot?.collider.density !== undefined)) return;
     this.#reading = true;
     const revision = this.#revision;
+    const drift = this.#drift;
     this.#readback.mapAsync(GPUMapMode.READ).then(
       () => {
         const data = new Float32Array(this.#readback.getMappedRange().slice(0));
         this.#readback.unmap();
         this.#reading = false;
-        if (revision === this.#revision) this.#applyPoses(data);
+        if (revision === this.#revision) this.#applyPoses(data, drift);
       },
       // Mapping only fails when the buffer or device is destroyed, and then nobody needs the data.
       () => undefined,
@@ -161,12 +175,13 @@ export class ColliderSet {
     const { offsets, size } = ColliderLayout;
     const data = new StructArray(ColliderLayout);
     data.set(0, this.#solverForces(slot));
+    // What comes after the forces belongs to the GPU, and not every frame has a substep to restore it.
     this.#device.queue.writeBuffer(
       this.buffer,
       index * size + offsets.push,
       data.data,
       offsets.push,
-      size - offsets.push,
+      offsets.lift - offsets.push,
     );
   }
 
@@ -196,7 +211,7 @@ export class ColliderSet {
 
     const data = new StructArray(ColliderLayout);
     data.set(0, {
-      center: scale(subtract(position, tankOrigin), 1 / cellSize),
+      center: scale(subtract(position, add(tankOrigin, this.#drift)), 1 / cellSize),
       shape: shapeId(collider),
       extent,
       radius: length(extent),
@@ -210,8 +225,10 @@ export class ColliderSet {
     this.#device.queue.writeBuffer(this.buffer, index * ColliderLayout.size, data.data);
   }
 
-  #applyPoses(data: Float32Array): void {
-    const { cellSize, tankOrigin } = this.#config;
+  /** `drift` is what it was when the data was copied. */
+  #applyPoses(data: Float32Array, drift: Vec3): void {
+    const { cellSize } = this.#config;
+    const corner = add(this.#config.tankOrigin, drift);
     const { offsets, size } = ColliderLayout;
     this.#slots.forEach((slot, index) => {
       if (slot?.collider.density === undefined) return;
@@ -222,9 +239,9 @@ export class ColliderSet {
       const { center, rotation, lift } = offsets;
       slot.lift = at(lift) * cellSize;
       slot.collider.position = slot.position = [
-        at(center) * cellSize + tankOrigin[0],
-        at(center + 4) * cellSize + tankOrigin[1] + slot.lift,
-        at(center + 8) * cellSize + tankOrigin[2],
+        at(center) * cellSize + corner[0],
+        at(center + 4) * cellSize + corner[1] + slot.lift,
+        at(center + 8) * cellSize + corner[2],
       ];
       slot.collider.rotation = slot.rotation = [
         at(rotation),

@@ -40,7 +40,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let north = cell - vec2i(0, 1);
   flow.x += params.tilt.x + push(west, cell, columnAt(west, params.windowOrigin).flowX, here.flowX);
   flow.y += params.tilt.y + push(north, cell, columnAt(north, params.windowOrigin).flowZ, here.flowZ);
-  flow *= 1.0 - DRAG * params.timeStep;
+  flow *= (1.0 - DRAG * params.timeStep) * calming(cell);
 
   let middle = vec3f(f32(cell.x) + 0.5, params.waterDepth, f32(cell.y) + 0.5);
   let stirred = stir(vec3f(flow.x, 0.0, flow.y), middle).xz;

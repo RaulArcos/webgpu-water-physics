@@ -7,6 +7,8 @@ import fullscreenWgsl from './shaders/fullscreen.wgsl?raw';
 import surfaceHeightWgsl from './shaders/surface-height.wgsl?raw';
 
 const PIXELS_PER_CELL = 3;
+/** Along each side. A very large sea gets coarser light patterns instead of slow ones. */
+const MOST_PIXELS = 1536;
 const HEIGHT_FORMAT = 'r32float';
 const DEPTH_FORMAT = 'depth32float';
 const OUTPUT_FORMAT = 'rg16float';
@@ -29,10 +31,12 @@ export class Caustics {
     sea: Draw | null,
   ) {
     const { device, config } = simulation;
+    const [cellsX, , cellsZ] = config.worldSize;
+    const pixelsPerCell = Math.min(PIXELS_PER_CELL, MOST_PIXELS / Math.max(cellsX, cellsZ));
     this.#textures = new TextureSet(
       device,
-      config.worldSize[0] * PIXELS_PER_CELL,
-      config.worldSize[2] * PIXELS_PER_CELL,
+      Math.ceil(cellsX * pixelsPerCell),
+      Math.ceil(cellsZ * pixelsPerCell),
     );
     const height = this.#textures.createView('surface height', HEIGHT_FORMAT);
     const scratch = this.#textures.createView('surface height scratch', HEIGHT_FORMAT);

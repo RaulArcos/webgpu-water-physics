@@ -1,8 +1,9 @@
 import { StructArray } from '../gpu/struct';
-import { add, scale, type Vec3 } from '../math/vec3';
+import { add, scale, subtract, type Vec3 } from '../math/vec3';
 import type { Collider } from './collider';
 import { ColliderSet } from './collider-set';
 import { PARTICLES_PER_CELL, squashedDepth, worldToGrid, type SimulationConfig } from './config';
+import { Drift, wrapOffset, type CellOffset } from './drift';
 import { Foam } from './foam';
 import { colliderStructWgsl, MAX_COLLIDERS, SimulationParams, storeColliderWgsl } from './layouts';
 import { particleFormat, type ParticleFormat } from './particle-format';
@@ -21,6 +22,7 @@ import updateGridWgsl from './shaders/update-grid.wgsl?raw';
 import windowWgsl from './shaders/window.wgsl?raw';
 import { bindStage, createStage, createStagePipeline, runStage, type Stage } from './stage';
 import { SurfaceParticles } from './surface-particles';
+import { packSwells, type Swell } from './swell';
 import { placeWindow, type GridWindow } from './window';
 
 /** Moves the water around a ray, like dragging a stick through it. World units. */
@@ -63,7 +65,8 @@ const MAX_VISCOSITY = 0.15;
  *
  * Each substep runs four compute stages: particles to grid, grid update, collider motion, and grid
  * to particles.
- * With a sea, the grid is only a window that can move through the tank.
+ * With a sea, the grid is only a window that can move through the tank. If that sea is endless, the
+ * tank itself moves too.
  * Positions on the GPU are in grid cells, counted from the corner of the tank. See docs/architecture.md.
  */
 export class FluidSimulation {
@@ -101,9 +104,17 @@ export class FluidSimulation {
   #isSorted = false;
   /** Whether `surface` was made for the current particles. */
   #surfaceIsCurrent = false;
-  /** Where the grid is, and where it should be from the next step on. */
+  /** Where the grid is, and the point that it follows. The point is in world units. */
   #window: GridWindow;
-  #nextWindow: GridWindow;
+  #windowCenter: readonly [x: number, z: number] = [0, 0];
+  /** Null if the tank stays in place. */
+  readonly #drift: Drift | null;
+  /** Cells that the tank has moved from where it started. */
+  #driftCells: CellOffset = [0, 0];
+  #swells: readonly Swell[] = [];
+  #stir: Stir | null = null;
+  /** Seconds. */
+  #time = 0;
 
   constructor(
     readonly device: GPUDevice,
@@ -112,7 +123,7 @@ export class FluidSimulation {
   ) {
     const { gridSize, maxParticles } = config;
     this.format = particleFormat(options.compactParticles ?? false);
-    this.#window = this.#nextWindow = placeWindow(config, [0, 0]);
+    this.#window = placeWindow(config, this.#windowCenter);
     this.#cellCount = gridSize[0] * gridSize[1] * gridSize[2];
 
     const createBuffer = (label: string, size: number, usage: GPUBufferUsageFlags) =>
@@ -154,6 +165,7 @@ export class FluidSimulation {
       hasSea: config.sea ? 1 : 0,
       worldSize: config.worldSize,
       edgeWidth: config.sea?.edgeWidth ?? 2,
+      isEndless: config.sea?.isEndless ? 1 : 0,
     });
 
     this.setViscosity(config.viscosity);
@@ -210,6 +222,10 @@ export class FluidSimulation {
     });
     this.surface = new SurfaceParticles(device, { ...sources, maxParticles });
     this.sea = config.sea && new Sea(device, config, sources);
+    this.#drift =
+      this.sea && config.sea?.isEndless
+        ? new Drift(device, config, { ...sources, foam: this.foam.buffer, sea: this.sea })
+        : null;
   }
 
   get particleCount(): number {
@@ -223,9 +239,23 @@ export class FluidSimulation {
 
   /** The part of the tank floor that has particles above it. World units. */
   get coveredArea(): { readonly min: Vec3; readonly max: Vec3 } {
-    const { tankOrigin, cellSize, gridSize } = this.config;
-    const min = add(tankOrigin, scale(this.#nextWindow.origin, cellSize));
+    const { cellSize, gridSize } = this.config;
+    const min = add(this.#corner, scale(this.#window.origin, cellSize));
     return { min, max: add(min, scale(gridSize, cellSize)) };
+  }
+
+  /**
+   * How far the tank has moved from where it started, in metres. Always zero unless the sea is endless.
+   * Positions on the GPU do not include it.
+   */
+  get drift(): Vec3 {
+    const [x, z] = this.#driftCells;
+    return [x * this.config.cellSize, 0, z * this.config.cellSize];
+  }
+
+  /** Where the corner of the tank is now. */
+  get #corner(): Vec3 {
+    return add(this.config.tankOrigin, this.drift);
   }
 
   /** Depth of the water at rest in metres, if it were spread evenly over the grid. */
@@ -241,7 +271,15 @@ export class FluidSimulation {
 
   /** Moves the grid to another part of the sea, as close to a point of the tank floor as it can. */
   moveWindow(center: readonly [x: number, z: number]): void {
-    this.#nextWindow = placeWindow(this.config, center);
+    this.#windowCenter = center;
+    // With particles, this has to wait for the next step, which moves them along.
+    if (this.#particleCount > 0) return;
+    if (this.#placeWindow().some((cells) => cells !== 0)) this.colliders.jump(this.drift);
+  }
+
+  /** Waves that cross the whole sea. Only has an effect if there is one. */
+  setSwells(swells: readonly Swell[]): void {
+    this.#swells = swells;
   }
 
   /** Adds water at packed xyz world positions. Once full, the oldest particles are reused. */
@@ -275,6 +313,11 @@ export class FluidSimulation {
     const { timeStep, cellSize } = this.config;
     const [x, y, z] = scale(gravity, timeStep ** 2 / cellSize);
     this.#weight = -y;
+    if (this.#drift) {
+      // Nor does an endless sea have anywhere to flow to.
+      this.#params.set(0, { gravity: [0, y, 0] });
+      return;
+    }
     // The window has no walls that water could pile up against, so only the sea feels a tilt.
     this.#params.set(0, this.sea ? { gravity: [0, y, 0], tilt: [x, z] } : { gravity: [x, y, z] });
   }
@@ -292,12 +335,18 @@ export class FluidSimulation {
   }
 
   setStir(stir: Stir | null): void {
+    this.#stir = stir;
+  }
+
+  /** Has to wait until it is known where the tank is. */
+  #uploadStir(): void {
+    const stir = this.#stir;
     if (!stir) {
       this.#params.set(0, { stirStrength: 0 });
       return;
     }
     this.#params.set(0, {
-      stirOrigin: worldToGrid(this.config, stir.origin),
+      stirOrigin: worldToGrid(this.config, subtract(stir.origin, this.drift)),
       stirDirection: stir.direction,
       stirRadius: stir.radius / this.config.cellSize,
       stirVelocity: this.#toSolverVelocity(stir.velocity),
@@ -316,8 +365,14 @@ export class FluidSimulation {
    */
   step(encoder: GPUCommandEncoder, substeps: number): void {
     if (substeps === 0 || this.#particleCount === 0) return;
-    const previousWindow = this.#window;
-    this.#window = this.#nextWindow;
+    const previous = this.#window;
+    const [shiftX, shiftZ] = this.#placeWindow();
+    const hasShifted = shiftX !== 0 || shiftZ !== 0;
+    const previousOrigin = subtract(previous.origin, [shiftX, 0, shiftZ]);
+    const gridOffset = wrapOffset(this.#driftCells, this.config.gridSize);
+    if (hasShifted) this.colliders.drift = this.drift;
+    this.#uploadStir();
+    this.#uploadSwells(substeps);
     this.#params.set(0, {
       particleCount: this.#particleCount,
       substeps,
@@ -325,14 +380,25 @@ export class FluidSimulation {
       unsquashedDepth: this.#unsquashedDepth,
       windowOrigin: this.#window.origin,
       openSides: this.#window.openSides,
-      previousOrigin: previousWindow.origin,
-      previousOpenSides: previousWindow.openSides,
+      previousOrigin,
+      previousOpenSides: previous.openSides,
+      shift: [shiftX, 0, shiftZ],
+      gridOffset: [gridOffset[0], 0, gridOffset[1]],
+      seaOffset: wrapOffset(this.#driftCells, this.config.worldSize),
     });
     this.device.queue.writeBuffer(this.#paramsBuffer, 0, this.#params.data);
+
+    if (hasShifted) {
+      const pass = encoder.beginComputePass({ label: 'drift' });
+      this.#drift?.record(pass, this.#particleCount);
+      pass.end();
+    }
     this.#sort(encoder);
 
     const pass = encoder.beginComputePass({ label: 'fluid simulation' });
-    if (previousWindow !== this.#window) this.sea?.moveWindow(pass, this.#particleCount);
+    if (this.#window.origin.some((cell, axis) => cell !== previousOrigin[axis])) {
+      this.sea?.moveWindow(pass, this.#particleCount);
+    }
     for (let i = 0; i < substeps; i++) {
       runStage(pass, this.#particlesToGrid, this.#particleCount);
       runStage(pass, this.#updateGrid, this.#cellCount);
@@ -363,6 +429,33 @@ export class FluidSimulation {
     this.#sorter?.destroy();
   }
 
+  /** Moves the window to the point that it follows. Returns the cells that the tank moved for that. */
+  #placeWindow(): CellOffset {
+    const { cellSize } = this.config;
+    const local = (): readonly [x: number, z: number] => [
+      this.#windowCenter[0] - this.#driftCells[0] * cellSize,
+      this.#windowCenter[1] - this.#driftCells[1] * cellSize,
+    ];
+    const shift = this.#drift?.shiftTowards(local()) ?? [0, 0];
+    this.#driftCells = [this.#driftCells[0] + shift[0], this.#driftCells[1] + shift[1]];
+    this.#window = placeWindow(this.config, local());
+    return shift;
+  }
+
+  /** Works them out for the end of this frame, which is when they are drawn. */
+  #uploadSwells(substeps: number): void {
+    const { timeStep, cellSize } = this.config;
+    this.#time += substeps * timeStep;
+    if (!this.sea) return;
+    const data = packSwells(this.#swells, this.config, {
+      time: this.#time,
+      corner: this.#corner,
+      depth: this.waterDepth,
+      gravity: (this.#weight * cellSize) / timeStep ** 2,
+    });
+    this.device.queue.writeBuffer(this.sea.swells, 0, data);
+  }
+
   #sort(encoder: GPUCommandEncoder): void {
     if (this.sortInterval <= 0) return;
     if (this.#framesUntilSort-- > 0) return;
@@ -380,7 +473,8 @@ export class FluidSimulation {
   /** Written directly instead of through `StructArray`, since there can be millions. */
   #packParticles(positions: Float32Array, count: number, velocity: Vec3): Uint32Array<ArrayBuffer> {
     const { size, offsets, density } = this.format;
-    const { tankOrigin, cellSize, maxParticles } = this.config;
+    const { cellSize, maxParticles } = this.config;
+    const corner = this.#corner;
     const words = new Uint32Array((count * size) / 4);
     const floats = new Float32Array(words.buffer);
     const solverVelocity = this.#toSolverVelocity(velocity);
@@ -388,7 +482,7 @@ export class FluidSimulation {
       const start = (i * size) / 4;
       for (let axis = 0; axis < 3; axis++) {
         const world = positions[i * 3 + axis]!;
-        floats[start + offsets.position / 4 + axis] = (world - tankOrigin[axis]!) / cellSize;
+        floats[start + offsets.position / 4 + axis] = (world - corner[axis]!) / cellSize;
       }
       floats.set(solverVelocity, start + offsets.velocity / 4);
       words[start + density.offset / 4] = density.atRest;

@@ -70,7 +70,7 @@ export async function run(simulation: FluidSimulation, seconds: number): Promise
 }
 
 export async function readParticles(simulation: FluidSimulation): Promise<ParticleSnapshot> {
-  const { particleCount, particleBuffer, config, format } = simulation;
+  const { particleCount, particleBuffer, config, format, drift } = simulation;
   const size = particleCount * format.size;
   const data = await readBuffer(simulation.device, particleBuffer, size);
 
@@ -84,7 +84,7 @@ export async function readParticles(simulation: FluidSimulation): Promise<Partic
   const words = new Uint32Array(data.buffer);
   for (let i = 0; i < particleCount; i++) {
     const world = (axis: 0 | 1 | 2) =>
-      at(i, offsets.position + axis * 4) * cellSize + tankOrigin[axis];
+      at(i, offsets.position + axis * 4) * cellSize + tankOrigin[axis] + drift[axis];
     snapshot.positions.push([world(0), world(1), world(2)]);
     const v = [0, 4, 8].map((o) => at(i, offsets.velocity + o));
     snapshot.speeds.push((Math.hypot(...v) * cellSize) / timeStep);

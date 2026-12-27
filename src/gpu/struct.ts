@@ -11,6 +11,7 @@ const TYPES = {
   vec2f: { size: 8, align: 8 },
   vec3f: { size: 12, align: 16 },
   vec2u: { size: 8, align: 8 },
+  vec2i: { size: 8, align: 8 },
   vec3u: { size: 12, align: 16 },
   vec3i: { size: 12, align: 16 },
   vec4f: { size: 16, align: 16 },
@@ -20,7 +21,14 @@ const TYPES = {
 } as const;
 
 type FieldType = keyof typeof TYPES;
-const INTEGERS: ReadonlySet<FieldType> = new Set(['u32', 'vec2u', 'vec3u', 'vec3i', 'vec4u']);
+const INTEGERS: ReadonlySet<FieldType> = new Set([
+  'u32',
+  'vec2u',
+  'vec2i',
+  'vec3u',
+  'vec3i',
+  'vec4u',
+]);
 type Fields = Readonly<Record<string, FieldType>>;
 
 export interface StructLayout<F extends Fields = Fields> {

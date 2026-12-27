@@ -1,11 +1,12 @@
 // The grid is a window onto the tank. Usually it covers all of it and starts at zero.
 //
 // When the window moves, cells stay where they are in memory. What leaves on one side makes room for
-// what enters on the other, so nothing has to be copied.
+// what enters on the other, so nothing has to be copied. The same goes for a tank that moves through an
+// endless sea, which is what `gridOffset` is for.
 
 // Where a cell of the tank is stored. It has to be inside the window.
 fn storedCell(cell: vec3i) -> vec3u {
-  return vec3u(cell) % params.gridSize;
+  return (vec3u(cell) + params.gridOffset) % params.gridSize;
 }
 
 fn cellIndex(stored: vec3u) -> u32 {
@@ -17,7 +18,8 @@ fn cellAt(index: u32) -> vec3i {
   let size = params.gridSize;
   let stored = vec3u(index % size.x, (index / size.x) % size.y, index / (size.x * size.y));
   let origin = vec3u(params.windowOrigin);
-  return vec3i(origin + (stored + size - origin % size) % size);
+  let first = (origin + params.gridOffset) % size;
+  return vec3i(origin + (stored + size - first) % size);
 }
 
 // Cells to each side of a window, in the order of `openSides`. Negative outside.

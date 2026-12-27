@@ -11,6 +11,11 @@ export interface CameraOptions {
   zoom?: number;
 }
 
+export interface CameraRange {
+  /** Metres that can be seen beyond the target. Without it, just enough for the box. */
+  readonly viewDistance?: number;
+}
+
 /** Everything the renderer needs to know about the camera for one frame. */
 export interface CameraFrame {
   readonly position: Vec3;
@@ -41,8 +46,10 @@ export class OrbitCamera {
   readonly #center: Vec3;
   /** Half the size of the box. */
   readonly #extent: Vec3;
+  readonly #viewDistance: number | undefined;
 
-  constructor(min: Vec3, max: Vec3, options: CameraOptions = {}) {
+  constructor(min: Vec3, max: Vec3, options: CameraOptions = {}, range: CameraRange = {}) {
+    this.#viewDistance = range.viewDistance;
     this.#center = scale(add(min, max), 0.5);
     this.target = this.#center;
     this.#extent = scale(subtract(max, min), 0.5);
@@ -60,7 +67,8 @@ export class OrbitCamera {
     this.#elevation = Math.min(Math.max(degrees, MIN_ELEVATION), MAX_ELEVATION);
   }
 
-  frame(aspect: number): CameraFrame {
+  /** Positions in the result count from `origin`. */
+  frame(aspect: number, origin: Vec3 = [0, 0, 0]): CameraFrame {
     const halfHeight = Math.tan(FIELD_OF_VIEW / 2);
     const halfWidth = halfHeight * aspect;
 
@@ -76,8 +84,11 @@ export class OrbitCamera {
 
     const fit = this.#fitDistance(forward, right, up, halfWidth, halfHeight);
     const distance = (fit * MARGIN) / this.zoom;
-    const position = subtract(this.target, scale(forward, distance));
-    const reach = length(this.#extent) * 1.5 + length(subtract(this.target, this.#center));
+    const target = subtract(this.target, origin);
+    const position = subtract(target, scale(forward, distance));
+    const reach =
+      this.#viewDistance ??
+      length(this.#extent) * 1.5 + length(subtract(this.target, this.#center));
     const near = Math.max(distance - reach, distance * 0.01);
 
     return {
@@ -85,7 +96,7 @@ export class OrbitCamera {
       forward,
       right: scale(right, halfWidth),
       up: scale(up, halfHeight),
-      view: lookAt(position, this.target),
+      view: lookAt(position, target),
       projection: perspective(FIELD_OF_VIEW, aspect, near, distance + reach),
     };
   }
