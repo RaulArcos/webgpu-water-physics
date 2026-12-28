@@ -61,6 +61,8 @@ With `detailArea`, `config.gridSize` is a window that moves through a larger tan
 - Around it, `sea.ts` solves the linear shallow water equations with one height per cell of the tank.
 - Towards the open sides of the window, the particles count less and the sea counts more (`particleShare`). The sea takes over the height and flow that the particles give up, so waves carry on. Where the window touches the tank, its side is a wall.
 - At the border, both surfaces are drawn. The sea comes up through the particles while they dive under it (`DIVE` and `SINK` in the shaders), which hides where one ends.
+- The two surfaces never quite meet there, and light would draw that ridge as the outline of the window. So the slopes and the light on the floor come from `seaMap` around the border (`merging.wgsl`), and turn into those of the particles further in.
+- Foam moves with the sum of both, `share` of the particles and all of the sea. With the particles alone it would pile up along the edge, where they are slowed down.
 - This goes one way. Waves of the sea lift and tilt the particles when drawn (`seaMap`), but the solver does not feel them.
 - `squashedDepth` tells how high the particles stand under their own weight, so both surfaces meet.
 - Solids are pushed by the particles inside the window and by a buoyancy formula outside it, blended at the edge.

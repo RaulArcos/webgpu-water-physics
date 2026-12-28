@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../src/math/vec3';
 import type { Collider } from '../../src/simulation/collider';
-import type { FluidSimulation } from '../../src/simulation/fluid-simulation';
+import type { FluidSimulation, SolverOptions } from '../../src/simulation/fluid-simulation';
+import { FoamLayout } from '../../src/simulation/layouts';
 import {
   createSimulation,
   device,
   mean,
   pour,
   readBuffer,
+  readFoam,
   readParticles,
   run,
   syncColliders,
@@ -17,13 +19,16 @@ describe.skipIf(!device)('a sea around the particles', () => {
   let simulation: FluidSimulation;
   afterEach(() => simulation.destroy());
 
-  function createSea(gravity: Vec3 = [0, -9.81, 0]): void {
-    simulation = createSimulation({
-      tank: { width: 8, height: 0.8, depth: 4 },
-      cells: 12_000,
-      gravity,
-      window: { width: 2.4, depth: 2, edge: 0.5 },
-    });
+  function createSea(gravity: Vec3 = [0, -9.81, 0], solver?: SolverOptions): void {
+    simulation = createSimulation(
+      {
+        tank: { width: 8, height: 0.8, depth: 4 },
+        cells: 12_000,
+        gravity,
+        window: { width: 2.4, depth: 2, edge: 0.5 },
+      },
+      solver,
+    );
     const { min, max } = simulation.coveredArea;
     pour(simulation, min, [max[0], 0.4, max[2]]);
   }
@@ -67,6 +72,29 @@ describe.skipIf(!device)('a sea around the particles', () => {
     }
     // Waves neither blow up nor carry a lot of water away.
     expect(Math.max(...heights.map(Math.abs))).toBeLessThan(0.2);
+  });
+
+  it('carries foam along where there are no particles', async () => {
+    // Bubbles that a test puts there are in no list.
+    createSea([0, -9.81, 0], { liveFoamOnly: false });
+    const { max } = simulation.coveredArea;
+    await run(simulation, 0.1);
+    const { config, foam, sea } = simulation;
+    const { cellSize, tankOrigin, timeStep } = config;
+    // The whole sea flows at 1 m/s.
+    const flows = new Float32Array(sea!.flows.size / 4).map((_, i) =>
+      i % 2 === 0 ? timeStep / cellSize : 0,
+    );
+    simulation.device.queue.writeBuffer(sea!.flows, 0, flows);
+    const start = max[0] + 0.5;
+    const bubble = new Float32Array(FoamLayout.size / 4);
+    bubble.set([start, 0.4, 0].map((metres, axis) => (metres - tankOrigin[axis]!) / cellSize));
+    bubble[FoamLayout.offsets.life / 4] = 5;
+    simulation.device.queue.writeBuffer(foam.buffer, 0, bubble);
+    await run(simulation, 0.5);
+    const [there] = await readFoam(simulation);
+    expect(there![0] - start).toBeGreaterThan(0.3);
+    expect(there![0] - start).toBeLessThan(0.7);
   });
 
   it('moves the window without disturbing still water', async () => {

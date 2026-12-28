@@ -1,9 +1,11 @@
 import type { FluidSimulation } from '../simulation/fluid-simulation';
-import type { ParticleInputs } from './particle-inputs';
+import type { ParticleInputs, SeaInputs } from './particle-inputs';
 import { bindResources, createPassPipeline, drawPass, TextureSet, type Draw } from './pipelines';
 import blurHeightWgsl from './shaders/blur-height.wgsl?raw';
 import causticsWgsl from './shaders/caustics.wgsl?raw';
 import fullscreenWgsl from './shaders/fullscreen.wgsl?raw';
+import mergeHeightsWgsl from './shaders/merge-heights.wgsl?raw';
+import mergingWgsl from './shaders/merging.wgsl?raw';
 import surfaceHeightWgsl from './shaders/surface-height.wgsl?raw';
 
 const PIXELS_PER_CELL = 3;
@@ -22,13 +24,14 @@ export class Caustics {
   readonly #drawHeights: (encoder: GPUCommandEncoder, quads: number | GPUBuffer) => void;
   readonly #passes: ((encoder: GPUCommandEncoder) => void)[];
 
-  /** `sea` draws the height of the water where there are no particles. */
+  /** `seaDraw` draws the height of the water where there are no particles. */
   constructor(
     simulation: FluidSimulation,
     frameBuffer: GPUBuffer,
     frameWgsl: string,
     particles: ParticleInputs,
-    sea: Draw | null,
+    sea: SeaInputs,
+    seaDraw: Draw | null,
   ) {
     const { device, config } = simulation;
     const [cellsX, , cellsZ] = config.worldSize;
@@ -60,6 +63,12 @@ export class Caustics {
       });
     const blurHorizontal = blurPipeline(1, 0);
     const blurVertical = blurPipeline(0, 1);
+    const mergePipeline = createPassPipeline(device, {
+      label: 'merge heights',
+      code: [frameWgsl, fullscreenWgsl, mergingWgsl, mergeHeightsWgsl],
+      geometry: 'fullscreen',
+      target: { format: HEIGHT_FORMAT },
+    });
     const causticsPipeline = createPassPipeline(device, {
       label: 'caustics',
       code: [frameWgsl, fullscreenWgsl, causticsWgsl],
@@ -79,12 +88,15 @@ export class Caustics {
     };
     this.#drawHeights = (encoder, quads) => {
       const draw = { pipeline: heightPipeline, bindings: heightBindings, quads };
-      drawPass(encoder, { target: height, depth }, draw, ...(sea ? [sea] : []));
+      drawPass(encoder, { target: height, depth }, draw, ...(seaDraw ? [seaDraw] : []));
     };
     this.#passes = [
       fullscreen(blurHorizontal, [height], scratch),
       fullscreen(blurVertical, [scratch], height),
-      fullscreen(causticsPipeline, [frame, height], this.output),
+      ...(seaDraw
+        ? [fullscreen(mergePipeline, [frame, height, sea.map, sea.sampler], scratch)]
+        : []),
+      fullscreen(causticsPipeline, [frame, seaDraw ? scratch : height], this.output),
     ];
   }
 

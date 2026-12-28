@@ -3,6 +3,7 @@ import type { ParticleFormat } from './particle-format';
 import colliderWgsl from './shaders/collider.wgsl?raw';
 import kernelWgsl from './shaders/kernel.wgsl?raw';
 import moveFoamWgsl from './shaders/move-foam.wgsl?raw';
+import seaWgsl from './shaders/sea.wgsl?raw';
 import spawnFoamWgsl from './shaders/spawn-foam.wgsl?raw';
 import startFoamListWgsl from './shaders/start-foam-list.wgsl?raw';
 import windowWgsl from './shaders/window.wgsl?raw';
@@ -14,6 +15,8 @@ export interface FoamSources {
   readonly format: ParticleFormat;
   readonly grid: GPUBuffer;
   readonly colliders: GPUBuffer;
+  /** Speeds of the sea around the particles. Null without one. */
+  readonly seaFlows: GPUBuffer | null;
   /** Most bubbles to keep. */
   readonly capacity: number;
   /** Go through a list of the bubbles that exist, instead of all there is room for. */
@@ -58,6 +61,8 @@ export class Foam {
   readonly #device: GPUDevice;
   readonly #cursor: GPUBuffer;
   readonly #moveArguments: GPUBuffer;
+  /** Takes the place of the sea where there is none. */
+  readonly #noFlows: GPUBuffer;
   readonly #startList: Stage;
   readonly #spawn: Stage;
   readonly #move: Stage;
@@ -77,6 +82,7 @@ export class Foam {
     );
     this.#cursor = createBuffer('foam cursor', 4, 0);
     this.#moveArguments = createBuffer('foam move arguments', 12, INDIRECT);
+    this.#noFlows = createBuffer('no sea flows', 8, 0);
     this.#clearList();
 
     const constants =
@@ -104,10 +110,18 @@ export class Foam {
         foamWgsl,
         storeFoamWgsl,
         windowWgsl,
+        seaWgsl,
         kernelWgsl,
         moveFoamWgsl,
       ],
-      [sources.params, this.buffer, sources.grid, sources.colliders, this.list],
+      [
+        sources.params,
+        this.buffer,
+        sources.grid,
+        sources.colliders,
+        this.list,
+        sources.seaFlows ?? this.#noFlows,
+      ],
     );
   }
 
@@ -141,6 +155,7 @@ export class Foam {
     this.list.destroy();
     this.#cursor.destroy();
     this.#moveArguments.destroy();
+    this.#noFlows.destroy();
   }
 
   #clearList(): void {

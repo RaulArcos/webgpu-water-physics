@@ -17,6 +17,7 @@ import boatWgsl from './shaders/boat.wgsl?raw';
 import cameraRayWgsl from './shaders/camera-ray.wgsl?raw';
 import compositeWgsl from './shaders/composite.wgsl?raw';
 import fullscreenWgsl from './shaders/fullscreen.wgsl?raw';
+import mergingWgsl from './shaders/merging.wgsl?raw';
 import particleDepthWgsl from './shaders/particle-depth.wgsl?raw';
 import particleQuadWgsl from './shaders/particle-quad.wgsl?raw';
 import particleThicknessWgsl from './shaders/particle-thickness.wgsl?raw';
@@ -152,6 +153,7 @@ export class WaterRenderer {
       this.#frameBuffer,
       FrameLayout.wgsl,
       particles,
+      sea,
       seaFromAbove,
     );
   }
@@ -374,6 +376,7 @@ function createPipelines(
         surfaceSamplingWgsl,
         boatWgsl,
         sceneWgsl,
+        mergingWgsl,
         compositeWgsl,
       ],
       geometry: 'fullscreen',

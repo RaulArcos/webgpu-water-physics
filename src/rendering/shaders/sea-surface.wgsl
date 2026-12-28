@@ -25,9 +25,6 @@ fn grain(corner: vec2i) -> f32 {
   return GRAIN * (f32(mixed >> 16u) / 65535.0 - 0.5);
 }
 
-// The smoothed surface of the particles is a little below the water they stand for. In cells.
-const SURFACE_OFFSET = -0.2;
-
 // The sea starts below the surface of the particles and comes up through it, while they dive under it on
 // the way out. Both are uneven, so nobody can tell where one ends. In cells.
 const DIVE = 1.5;

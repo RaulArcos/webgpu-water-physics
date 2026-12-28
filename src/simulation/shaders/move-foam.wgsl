@@ -6,6 +6,8 @@
 @group(0) @binding(2) var<storage, read> grid: array<vec4f>;
 @group(0) @binding(3) var<storage, read> colliders: array<Collider, MAX_COLLIDERS>;
 @group(0) @binding(4) var<storage, read_write> list: FoamList;
+// Speeds between the cells of the sea, see sea-flows.wgsl. Empty without a sea.
+@group(0) @binding(5) var<storage, read> flows: array<vec2f>;
 
 // Share of full water around a bubble. Below the first value it flies, above the second it is held
 // by the water. The surface itself is near one half.
@@ -22,7 +24,7 @@ struct Surroundings {
   wetness: f32,
 }
 
-fn waterAt(position: vec3f) -> Surroundings {
+fn particlesAt(position: vec3f) -> Surroundings {
   let sides = sideDistances(position.xz, params.windowOrigin);
   if (params.hasSea == 1 && min(min(sides.x, sides.y), min(sides.z, sides.w)) < 1.0) {
     // Out at sea there are no particles, only a surface.
@@ -43,6 +45,35 @@ fn waterAt(position: vec3f) -> Surroundings {
     }
   }
   return Surroundings(momentum / max(mass, 1e-6), mass / params.restDensity);
+}
+
+fn seaFlowAt(position: vec2f) -> vec2f {
+  // Flows along x are known at the west side of a cell and those along z at the north side.
+  let x = position - vec2f(0.0, 0.5);
+  let z = position - vec2f(0.5, 0.0);
+  let cellX = vec2i(floor(x));
+  let cellZ = vec2i(floor(z));
+  var flow = vec2f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let step = vec2i(i & 1, i >> 1);
+    let weightX = mix(1.0 - fract(x), fract(x), vec2f(step));
+    let weightZ = mix(1.0 - fract(z), fract(z), vec2f(step));
+    flow.x += weightX.x * weightX.y * flows[seaIndex(cellX + step)].x;
+    flow.y += weightZ.x * weightZ.y * flows[seaIndex(cellZ + step)].y;
+  }
+  return flow;
+}
+
+// The particles slow down towards the sea, which carries on with what they lose. Foam that only followed
+// the particles would pile up along the edge.
+fn waterAt(position: vec3f) -> Surroundings {
+  var water = particlesAt(position);
+  if (params.hasSea == 1) {
+    let flow = seaFlowAt(position.xz);
+    water.velocity *= particleShare(position.xz, params.windowOrigin, params.openSides);
+    water.velocity += vec3f(flow.x, 0.0, flow.y);
+  }
+  return water;
 }
 
 @compute @workgroup_size(64)

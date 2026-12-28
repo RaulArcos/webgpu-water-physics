@@ -7,6 +7,8 @@ Particle-based water for the browser. MLS-MPM on WebGPU compute shaders, written
   <img src="docs/images/stream.gif" width="49%" alt="Water streaming past a boat that is held still">
 </p>
 
+**[Try it now](https://raularcos.github.io/water-demos/)**: all the demos, running in your browser.
+
 These are the `boat` and `stream` demos at their default particle counts, about 200,000, rendered at full speed. A slower GPU shows them in slow motion.
 
 No runtime dependencies, about 50 kB gzipped.

@@ -108,7 +108,7 @@ fn shadeCollider(material: Material, point: vec3f, normal: vec3f, direction: vec
   }
   let facing = clamp(dot(normal, -direction), 0.0, 1.0);
   let mirror = material.gloss + (1.0 - material.gloss) * 0.6 * pow(1.0 - facing, 5.0);
-  return mix(diffuse, vec4f(environment(reflect(direction, normal)), 1.0), mirror);
+  return mix(diffuse, vec4f(environment(reflect(direction, normal), 1.0), 1.0), mirror);
 }
 
 fn sunlight(point: vec3f, normal: vec3f) -> f32 {
@@ -201,7 +201,10 @@ fn traceScene(origin: vec3f, direction: vec3f, travelled: f32) -> SceneHit {
 
 // What the water reflects: a sky that is brightest at the horizon, and the sun. Without a visible sky
 // it is a bright room, which suits a tank on a page.
-fn environment(direction: vec3f) -> vec3f {
+//
+// `gloss` is 1 for a mirror. At 0 there are ripples too small to draw, like those of the sea, which
+// spread the same sunlight over more of the water.
+fn environment(direction: vec3f, gloss: f32) -> vec3f {
   let isSky = frame.showsSky == 1;
   let horizon = select(vec3f(1.55, 1.60, 1.65), vec3f(0.72, 0.84, 0.94), isSky);
   let zenith = select(vec3f(0.35, 0.52, 0.74), vec3f(0.10, 0.27, 0.58), isSky);
@@ -210,7 +213,8 @@ fn environment(direction: vec3f) -> vec3f {
   let base = mix(ground, sky, smoothstep(-0.25, 0.05, direction.y));
 
   let toSun = max(dot(direction, normalize(SUN_DIRECTION)), 0.0);
-  return base + SUN_COLOR * (0.5 * pow(toSun, 10.0) + 30.0 * pow(toSun, 500.0));
+  let sharpness = mix(60.0, 500.0, gloss);
+  return base + SUN_COLOR * (0.5 * pow(toSun, 10.0) + 0.06 * sharpness * pow(toSun, sharpness));
 }
 
 // What is behind everything. Premultiplied.
@@ -220,7 +224,7 @@ fn backdrop(direction: vec3f) -> vec4f {
   }
   // Below the horizon there is only haze.
   let upwards = normalize(vec3f(direction.x, max(direction.y, 0.02), direction.z));
-  return vec4f(environment(upwards), 1.0);
+  return vec4f(environment(upwards, 1.0), 1.0);
 }
 
 // Share of the light from `distance` metres away that is lost on the way.

@@ -215,13 +215,14 @@ export class FluidSimulation {
       grid: this.#gridBuffer,
       colliders: this.colliders.buffer,
     };
+    this.sea = config.sea && new Sea(device, config, sources);
     this.foam = new Foam(device, {
       ...sources,
+      seaFlows: this.sea?.flows ?? null,
       capacity: Math.min(options.maxFoam ?? DEFAULT_MAX_FOAM, maxParticles),
       liveOnly: options.liveFoamOnly ?? true,
     });
     this.surface = new SurfaceParticles(device, { ...sources, maxParticles });
-    this.sea = config.sea && new Sea(device, config, sources);
     this.#drift =
       this.sea && config.sea?.isEndless
         ? new Drift(device, config, { ...sources, foam: this.foam.buffer, sea: this.sea })

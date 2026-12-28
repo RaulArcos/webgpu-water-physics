@@ -5,6 +5,7 @@ import type { SeaInputs } from './particle-inputs';
 import { bindResources, createPassPipeline, type Draw } from './pipelines';
 import { swellStructWgsl } from '../simulation/layouts';
 import swellWgsl from '../simulation/shaders/swell.wgsl?raw';
+import mergingWgsl from './shaders/merging.wgsl?raw';
 import seaSurfaceWgsl from './shaders/sea-surface.wgsl?raw';
 
 /** Quads on each side of an endless sea that carry on beyond the part that is simulated. */
@@ -36,7 +37,7 @@ export function createSeaDraw(
   const [width, , depth] = config.worldSize;
   const pipeline = createPassPipeline(device, {
     label: 'sea surface',
-    code: [FrameLayout.wgsl, swellStructWgsl, swellWgsl, seaSurfaceWgsl],
+    code: [FrameLayout.wgsl, swellStructWgsl, swellWgsl, mergingWgsl, seaSurfaceWgsl],
     geometry: 'quads',
     target: { format },
     depthFormat,

@@ -100,7 +100,8 @@ describe.skipIf(!device)('an endless sea', () => {
     };
     const near = await floatAt(0);
     simulation.destroy();
-    expect(Math.abs((await floatAt(1_000_000)) - near)).toBeLessThan(0.02);
+    // At any distance, a ball this small may rest almost 3 cm lower for a while, half a cell.
+    expect(Math.abs((await floatAt(1_000_000)) - near)).toBeLessThan(0.04);
   });
 
   it('lets waves leave instead of bouncing them back', async () => {

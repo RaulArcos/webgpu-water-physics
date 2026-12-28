@@ -39,6 +39,37 @@ fn surfaceNormal(position: vec2f, center: vec4f) -> vec3f {
   return normalize(cross(down, right));
 }
 
+// Metres from the particles at which the slope is that of what is drawn again.
+const MERGED_REACH = 4.0;
+
+struct Merged {
+  normal: vec3f,
+  // Share of the particles in how the surface looks. 1 without a sea.
+  particles: f32,
+}
+
+// Takes the slope from the map of the sea where the particles end, see merging.wgsl.
+fn mergeWithSea(normal: vec3f, point: vec3f) -> Merged {
+  if (frame.seaDepth == 0.0) {
+    return Merged(normal, 1.0);
+  }
+  let outside = distance(point.xz, clamp(point.xz, frame.windowMin, frame.windowMax));
+  if (outside > MERGED_REACH) {
+    return Merged(normal, 0.0);
+  }
+  let place = (point.xz - frame.tankMin.xz) / (frame.tankMax.xz - frame.tankMin.xz);
+  let cell = 1.0 / vec2f(textureDimensions(seaMap));
+  let west = textureSampleLevel(seaMap, linearSampler, place - vec2f(cell.x, 0.0), 0.0);
+  let east = textureSampleLevel(seaMap, linearSampler, place + vec2f(cell.x, 0.0), 0.0);
+  let north = textureSampleLevel(seaMap, linearSampler, place - vec2f(0.0, cell.y), 0.0);
+  let south = textureSampleLevel(seaMap, linearSampler, place + vec2f(0.0, cell.y), 0.0);
+  let slope = 0.5 * vec2f(east.g - west.g, south.g - north.g);
+  let particles = trustInDrawing(0.25 * (west.a + east.a + north.a + south.a));
+  let trust = max(particles, smoothstep(0.0, MERGED_REACH, outside));
+  let merged = normalize(vec3f(-slope.x, 1.0, -slope.y));
+  return Merged(normalize(mix(merged, normal, trust)), particles);
+}
+
 // Water pressed against a wall is flat, but its particles are not. Use the wall's own normal there.
 fn flattenAgainstWalls(normal: vec3f, point: vec3f) -> vec3f {
   let facing = sign(frame.cameraPosition - 0.5 * (frame.boundsMin + frame.boundsMax));
@@ -114,12 +145,12 @@ fn waterBehind(uv: vec2f, point: vec3f, direction: vec3f, spray: f32) -> f32 {
   return mix(max(toWall, 0.0), min(drawn, frame.cellSize), spray);
 }
 
-fn shadeWater(uv: vec2f, direction: vec3f, distance: f32, normal: vec3f) -> vec4f {
+fn shadeWater(uv: vec2f, direction: vec3f, distance: f32, normal: vec3f, gloss: f32) -> vec4f {
   let point = frame.cameraPosition + direction * distance;
 
   let facing = clamp(dot(normal, -direction), 0.0, 1.0);
   let fresnel = REFLECTANCE_AT_NORMAL + (1.0 - REFLECTANCE_AT_NORMAL) * pow(1.0 - facing, 5.0);
-  let reflected = environment(reflect(direction, normal));
+  let reflected = environment(reflect(direction, normal), gloss);
 
   let refracted = refract(direction, normal, AIR_TO_WATER);
   let spray = sprayAt(point);
@@ -161,8 +192,9 @@ fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
   var normal = vec3f(0.0);
   if (waterDistance > 0.0 && waterDistance < scene.distance) {
     let point = frame.cameraPosition + direction * waterDistance;
-    normal = flattenAgainstWalls(surfaceNormal(position.xy, surfaceOffset(position.xy)), point);
-    let water = shadeWater(position.xy / frame.resolution, direction, waterDistance, normal);
+    let merged = mergeWithSea(surfaceNormal(position.xy, surfaceOffset(position.xy)), point);
+    normal = flattenAgainstWalls(merged.normal, point);
+    let water = shadeWater(position.xy / frame.resolution, direction, waterDistance, normal, merged.particles);
     color = over(water, scene.color);
   }
   color = over(shadeFoam(position.xy / frame.resolution, scene.distance, length(ray), normal), color);
