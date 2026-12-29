@@ -20,6 +20,9 @@ interface Slot {
   lift: number;
   /** Whether the GPU still needs a zero velocity for a solid that stopped moving. */
   moving: boolean;
+  /** Of a fixed solid that is moved, in metres and radians per second. */
+  velocity: Vec3;
+  spin: Vec3;
 }
 
 /**
@@ -93,6 +96,8 @@ export class ColliderSet {
         torque: collider.torque ?? NONE,
         lift: 0,
         moving: false,
+        velocity: NONE,
+        spin: NONE,
       };
       this.#upload(index, [0, 0, 0], [0, 0, 0]);
     }
@@ -159,10 +164,14 @@ export class ColliderSet {
     if (!moved && !slot.moving) return;
 
     const isFixed = density === undefined && moved && elapsed > 0;
-    const velocity = isFixed
-      ? scale(subtract(position, slot.position), 1 / elapsed)
-      : ([0, 0, 0] as const);
-    const spin = isFixed ? angularVelocity(slot.rotation, rotation, elapsed) : ([0, 0, 0] as const);
+    if (isFixed) {
+      slot.velocity = scale(subtract(position, slot.position), 1 / elapsed);
+      slot.spin = angularVelocity(slot.rotation, rotation, elapsed);
+    } else if (density === undefined || !slot.moving) {
+      slot.velocity = slot.spin = NONE;
+    }
+    // Otherwise it was just let go while it moved, and keeps its speed.
+    const { velocity, spin } = slot;
     slot.position = position;
     slot.rotation = rotation;
     slot.moving = isFixed;

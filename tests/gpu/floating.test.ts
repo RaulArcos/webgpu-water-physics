@@ -171,4 +171,23 @@ describe.skipIf(!device)('floating solids', () => {
     await isRead;
     expect(ball.position[0]).toBeCloseTo(-0.2 + 0.125, 2);
   });
+
+  it('keeps the speed of a solid that is let go while it is moved', async () => {
+    simulation = createSimulation({ gravity: [0, 0, 0] });
+    pour(simulation, [-0.5, 0, -0.25], [-0.45, 0.05, -0.2]);
+    const at = (frame: number) => [-0.4 + frame * 0.005, 0.5, 0] as const;
+    const ball: Collider = { shape: 'sphere', position: at(0), radius: 0.1 };
+    simulation.setColliders([ball], 0);
+    for (let frame = 1; frame <= 5; frame++) {
+      ball.position = at(frame);
+      simulation.setColliders([ball], 0.01);
+      await run(simulation, 0.01);
+    }
+    ball.density = 500;
+    ball.position = [...ball.position];
+    simulation.setColliders([ball], 0.01);
+    await run(simulation, 0.3);
+    await syncColliders(simulation);
+    expect(ball.position[0]).toBeCloseTo(at(5)[0] + 0.15, 2);
+  });
 });
