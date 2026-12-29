@@ -237,6 +237,7 @@ export class Water {
       cells: chooseCellCount(options, { ...tank, ...window }, fill),
       stepSize: performance.stepSize,
       maxWaterDepth: resolveWaterDepth(performance.maxWaterDepth, tank, fill),
+      fillDepth: depthOfFill(tank, fill),
       gravity,
       viscosity: options.viscosity ?? 1e-6,
       isLooped: options.stream !== undefined,
@@ -653,10 +654,14 @@ function resolveWaterDepth(
   tank: TankSize,
   fill: number | readonly Box[],
 ): number | undefined {
-  if (depth !== 'water') return depth === 'tank' ? undefined : depth;
+  if (depth === 'water') return depthOfFill(tank, fill);
+  return depth === 'tank' ? undefined : depth;
+}
+
+/** Without any water at the start, there is nothing to go by. */
+function depthOfFill(tank: TankSize, fill: number | readonly Box[]): number | undefined {
   const deepest =
     typeof fill === 'number' ? tank.height * fill : Math.max(...fill.map(({ max }) => max[1]));
-  // Without any water at the start, there is nothing to go by.
   return deepest > 0 ? deepest : undefined;
 }
 

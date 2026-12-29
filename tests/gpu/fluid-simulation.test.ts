@@ -34,6 +34,27 @@ describe.skipIf(!device)('FluidSimulation', () => {
     expect(mean(speeds)).toBeLessThan(0.05);
   });
 
+  it('stays at rest in deep water', async () => {
+    const tank = { width: 14, height: 3.5, depth: 9 };
+    simulation = createSimulation({
+      tank,
+      cells: (tank.width * tank.height * tank.depth) / 0.25 ** 3,
+      maxFill: 0.95,
+      stepSize: 0.65,
+      fillDepth: 3,
+    });
+    pour(simulation, [-7, 0, -4.5], [7, 3, 4.5]);
+    // Falling onto the floor sets it swinging up and down, which has to die out.
+    await run(simulation, 12);
+    let fastest = 0;
+    for (let i = 0; i < 12; i++) {
+      await run(simulation, 0.25);
+      const { speeds } = await readParticles(simulation);
+      fastest = Math.max(fastest, mean(speeds));
+    }
+    expect(fastest).toBeLessThan(0.1);
+  });
+
   it('settles level after a dam break and stays inside the tank', async () => {
     simulation = createSimulation();
     pour(simulation, [-0.5, 0, -0.25], [-0.1, 0.8, 0.25]);

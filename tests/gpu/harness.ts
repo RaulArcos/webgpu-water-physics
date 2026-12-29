@@ -50,6 +50,8 @@ export function createSimulation(
     gravity: [0, -9.81, 0],
     viscosity: 1e-6,
     maxFill: 0.6,
+    // As much as most tests pour in.
+    fillDepth: 0.4,
     ...options,
   };
   const simulation = new FluidSimulation(device, createSimulationConfig(resolved), solver);

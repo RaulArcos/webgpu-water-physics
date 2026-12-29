@@ -8,7 +8,7 @@
 @group(0) @binding(1) var<storage, read> particles: array<ParticleRow>;
 @group(0) @binding(2) var<storage, read_write> accumulator: array<AccumulatorCell>;
 
-const BULK_VISCOSITY = 0.2;
+const BULK_VISCOSITY = 0.3;
 
 // Nodes. Fits the particles of a workgroup, see sort-key.wgsl, with room to drift until the next sort.
 const BOX = vec3i(8, 6, 6);

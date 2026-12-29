@@ -57,8 +57,12 @@ const REFERENCE_GRAVITY = 9.81;
 /** Relative to the longer side of the tank. */
 const DEFAULT_HORIZON = 2.5;
 
-/** Time for a particle's tracked density to settle on the measured one. */
-const DENSITY_CORRECTION_SECONDS = 0.05;
+/**
+ * Time for a particle's tracked density to settle on the measured one, relative to how long a pressure
+ * wave takes from the surface to the floor. Much faster, and it keeps pushing the water up and down like
+ * a swing, until still water throws up spikes. Much slower, and water loses volume.
+ */
+const DENSITY_CORRECTION = 1;
 
 export interface SimulationOptions {
   readonly tank: TankSize;
@@ -76,6 +80,8 @@ export interface SimulationOptions {
   readonly stepSize?: number;
   /** Deepest water to expect, in metres. The height of the tank if not given. */
   readonly maxWaterDepth?: number;
+  /** How deep the water is at the start, in metres. As deep as `maxWaterDepth` if not given. */
+  readonly fillDepth?: number;
   /** Fill only part of the tank with particles, and the rest with a flat sea. */
   readonly window?: WindowOptions;
   /** Lets the tank travel with the window through a sea without walls. Needs `window`. */
@@ -184,6 +190,7 @@ export function createSimulationConfig(options: SimulationOptions): SimulationCo
   requirePositive('maxWaterDepth', waterDepth);
   const soundSpeed = SOUND_SPEED_FACTOR * Math.sqrt(gravityStrength * waterDepth);
   const timeStep = (stepSize * cellSize) / soundSpeed;
+  const waveTime = Math.min(options.fillDepth ?? waterDepth, waterDepth) / soundSpeed;
 
   return {
     tank,
@@ -213,7 +220,7 @@ export function createSimulationConfig(options: SimulationOptions): SimulationCo
     stiffness: (PARTICLES_PER_CELL * stepSize ** 2) / TAIT_EXPONENT,
     viscosity,
     isLooped: options.isLooped ?? false,
-    densityCorrection: 1 - Math.exp(-timeStep / DENSITY_CORRECTION_SECONDS),
+    densityCorrection: 1 - Math.exp(-timeStep / (DENSITY_CORRECTION * waveTime)),
   };
 }
 

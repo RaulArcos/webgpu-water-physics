@@ -77,6 +77,9 @@ describe.skipIf(!device)('boat machinery', () => {
 
   it('cannot turn without water flowing past the rudder', async () => {
     const boat = await sail({ fins: [createRudder(0.6)] });
-    expect(Math.abs(bowOf(boat)[2])).toBeLessThan(0.05);
+    simulation.destroy();
+    // Both drift a little while the water finds its place around the hull.
+    const drifting = await sail({});
+    expect(Math.abs(bowOf(boat)[2] - bowOf(drifting)[2])).toBeLessThan(0.04);
   });
 });
