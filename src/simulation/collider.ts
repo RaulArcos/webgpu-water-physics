@@ -1,6 +1,35 @@
 import { WaterError } from '../errors';
-import type { Quaternion } from '../math/quaternion';
-import type { Vec3 } from '../math/vec3';
+import { NO_ROTATION, rotateVector, type Quaternion } from '../math/quaternion';
+import { subtract, type Vec3 } from '../math/vec3';
+
+/**
+ * Pushes water one way and with that the solid the other way. It has to be under water for that, and
+ * loses push as the solid gets faster, because its power stays the same.
+ *
+ * Positions and directions of machines are relative to the solid's centre, along its own axes.
+ */
+export interface Propeller {
+  /** Metres. */
+  position: Vec3;
+  /** Where it pushes the solid. Defaults to the bow of a boat, +X. */
+  direction?: Vec3;
+  /** Metres. A large one is better at pushing something heavy and slow. */
+  readonly radius: number;
+  /** Newtons while standing still. Negative values push backwards. */
+  thrust: number;
+  /** What to draw between it and the hull. Defaults to `shaft`. `outboard` is a leg that goes up. */
+  readonly mount?: 'shaft' | 'outboard';
+}
+
+/** A flat plate that water flows along easily, but not through. */
+export interface Fin {
+  /** Metres. */
+  position: Vec3;
+  /** At a right angle to the plate. Turn it to steer. */
+  normal: Vec3;
+  /** m² */
+  readonly area: number;
+}
 
 interface ColliderBase {
   /** Centre of the solid. Assign a new value to move it. */
@@ -23,8 +52,29 @@ interface ColliderBase {
   force?: Vec3;
   /** Extra turning force on a floating solid, in newton metres around the world axes. */
   torque?: Vec3;
+  /**
+   * True to carry a floating solid by the water that its shape pushes away at the level of a calm sea,
+   * and not by the particles below it. For big ships in shallow water, where only a few particles fit
+   * under the keel. The water still pushes it sideways, and it still makes waves. Needs a `detailArea`.
+   */
+  readonly steady?: boolean;
+  /**
+   * Metres at the bottom of a boat that the water flows through as if they were not there. In shallow
+   * water, a deep hull pushes most of the sea ahead of it. That part is carried by the water that its
+   * shape pushes away, and resists sliding sideways much more than going ahead, like any long hull. The
+   * water really presses on the rest. Needs a `detailArea`. Defaults to 0.
+   */
+  readonly keelGap?: number;
+  /** Only on floating solids. All of them together can have 32 propellers and fins. */
+  propellers?: readonly Propeller[];
+  /** Rudders and keels. Only on floating solids. */
+  fins?: readonly Fin[];
   /** `#rgb` or `#rrggbb`. Defaults to the `colliderColor` of the appearance. */
   color?: string;
+  /** False to feel but not see it, for example because an extension draws something in its place. */
+  visible?: boolean;
+  /** True to keep it from what `extensions` put into the tank, so that only the water feels it. */
+  waterOnly?: boolean;
 }
 
 export interface SphereCollider extends ColliderBase {
@@ -36,7 +86,31 @@ export interface BoxCollider extends ColliderBase {
   readonly shape: 'box';
   /** Full size on each axis. */
   readonly size: Vec3;
+  /**
+   * True for a container that is open at the top, such as the hold of a barge. Its walls and floor are
+   * two grid cells thick. `density` is that of the whole box, with the air in it. Drawn as a box.
+   */
+  readonly hollow?: boolean;
 }
+
+/**
+ * The bucket of a digger: an open shell between two side plates. Its opening looks towards negative y,
+ * and `BUCKET_PROFILE` has the outline. Meant to be moved by you, without a `density`. Drawn as a box.
+ */
+export interface BucketCollider extends ColliderBase {
+  readonly shape: 'bucket';
+  /** Full size on each axis. The inside has to be a few grid cells wide. */
+  readonly size: Vec3;
+}
+
+/** Outline of a bucket seen from the side, from the teeth around to the hinge, as shares of its size. */
+export const BUCKET_PROFILE = [
+  [1, 0],
+  [0.77, 0.66],
+  [0.49, 1],
+  [0.18, 0.83],
+  [0.03, 0.2],
+] as const;
 
 /** `dinghy` is a small open boat, and `freighter` a cargo ship with containers. */
 export type BoatModel = 'dinghy' | 'workboat' | 'freighter';
@@ -54,13 +128,23 @@ export interface BoatCollider extends ColliderBase {
 }
 
 /** A solid in the water. */
-export type Collider = SphereCollider | BoxCollider | BoatCollider;
+export type Collider = SphereCollider | BoxCollider | BoatCollider | BucketCollider;
 
 /** Values of `shape` in the shaders. 0 marks an unused slot. */
-export const SHAPE_IDS = { sphere: 1, box: 2, workboat: 3, dinghy: 4, freighter: 5 } as const;
+export const SHAPE_IDS = {
+  sphere: 1,
+  box: 2,
+  workboat: 3,
+  dinghy: 4,
+  freighter: 5,
+  bucket: 7,
+  container: 8,
+} as const;
 
 export function shapeId(collider: Collider): number {
-  return SHAPE_IDS[collider.shape === 'boat' ? boatModel(collider) : collider.shape];
+  if (collider.shape === 'boat') return SHAPE_IDS[boatModel(collider)];
+  if (collider.shape === 'box' && collider.hollow) return SHAPE_IDS.container;
+  return SHAPE_IDS[collider.shape];
 }
 
 /** Volumes relative to the bounding box. Matches `boatDistance` in collider.wgsl. */
@@ -71,6 +155,17 @@ const BOAT_FILLS: Readonly<Record<BoatModel, number>> = {
 };
 
 const boatModel = ({ model = 'workboat' }: BoatCollider): BoatModel => model;
+
+/** Whether water could be inside of it. */
+export const isVessel = (collider: Collider): collider is BoxCollider | BucketCollider =>
+  collider.shape === 'bucket' || (collider.shape === 'box' && collider.hollow === true);
+
+export function isInBox({ position, rotation, size }: BoxCollider | BucketCollider, point: Vec3) {
+  const offset = subtract(point, position);
+  const [x, y, z, w] = rotation ?? NO_ROTATION;
+  const local = rotateVector([-x, -y, -z, w], offset);
+  return local.every((distance, axis) => Math.abs(distance) < size[axis]! / 2);
+}
 
 /** Half the size on each axis. */
 export function colliderExtent(collider: Collider): Vec3 {

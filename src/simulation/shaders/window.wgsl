@@ -35,6 +35,15 @@ fn particleShare(position: vec2f, origin: vec3i, openSides: vec4f) -> f32 {
   return shares.x * shares.y * shares.z * shares.w;
 }
 
+// The same as it is drawn. The window itself moves in steps, which one would see.
+fn drawnShare(position: vec2f) -> f32 {
+  let low = position - params.drawnOrigin;
+  let size = vec2f(params.gridSize.xz) - 2.0 * params.drawnInset;
+  let ramp = smoothstep(vec4f(1.0), vec4f(params.edgeWidth), vec4f(low, size - low));
+  let shares = mix(vec4f(1.0), ramp, params.openSides);
+  return shares.x * shares.y * shares.z * shares.w;
+}
+
 // Share of the velocity taken from particles per substep, so that waves end at the open sides.
 const EDGE_DAMPING = 0.12;
 

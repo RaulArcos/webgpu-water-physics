@@ -3,20 +3,18 @@ import type { FluidSimulation } from '../simulation/fluid-simulation';
 import { FrameLayout } from './layouts';
 import type { SeaInputs } from './particle-inputs';
 import { bindResources, createPassPipeline, type Draw } from './pipelines';
-import { swellStructWgsl } from '../simulation/layouts';
+import { colliderStructWgsl, swellStructWgsl } from '../simulation/layouts';
+import colliderWgsl from '../simulation/shaders/collider.wgsl?raw';
 import swellWgsl from '../simulation/shaders/swell.wgsl?raw';
+import seabedWgsl from '../simulation/shaders/seabed.wgsl?raw';
 import mergingWgsl from './shaders/merging.wgsl?raw';
 import seaSurfaceWgsl from './shaders/sea-surface.wgsl?raw';
 
 /** Quads on each side of an endless sea that carry on beyond the part that is simulated. */
 const OUTER_RINGS = 48;
-/** How far they reach, relative to the longer side of that part. */
-const OUTER_REACH = 2;
 
 /** Distance in metres from the middle of an endless sea to where its surface stops. */
-export function endlessReach({ tank }: SimulationConfig): number {
-  return Math.max(tank.width, tank.depth) * (0.5 + OUTER_REACH);
-}
+export const endlessReach = ({ sea }: SimulationConfig): number => sea?.horizon ?? 0;
 
 export interface SeaSurfaceOptions {
   readonly format: GPUTextureFormat;
@@ -27,7 +25,7 @@ export interface SeaSurfaceOptions {
 
 /** Draws the sea into the same image as the particles, or null if there is no sea. */
 export function createSeaDraw(
-  { device, config, sea }: FluidSimulation,
+  { device, config, sea, seabed, colliders }: FluidSimulation,
   frameBuffer: GPUBuffer,
   inputs: SeaInputs,
   { format, depthFormat, fromAbove }: SeaSurfaceOptions,
@@ -37,14 +35,23 @@ export function createSeaDraw(
   const [width, , depth] = config.worldSize;
   const pipeline = createPassPipeline(device, {
     label: 'sea surface',
-    code: [FrameLayout.wgsl, swellStructWgsl, swellWgsl, mergingWgsl, seaSurfaceWgsl],
+    code: [
+      FrameLayout.wgsl,
+      swellStructWgsl,
+      swellWgsl,
+      seabedWgsl,
+      mergingWgsl,
+      colliderStructWgsl,
+      colliderWgsl,
+      seaSurfaceWgsl,
+    ],
     geometry: 'quads',
     target: { format },
     depthFormat,
     constants: {
       fromAbove: Number(fromAbove),
       outerRings: rings,
-      outerReach: OUTER_REACH * Math.max(width, depth),
+      outerReach: endlessReach(config) / config.cellSize - Math.max(width, depth) / 2,
     },
   });
   const surface = (width + 2 * rings) * (depth + 2 * rings);
@@ -56,6 +63,8 @@ export function createSeaDraw(
       inputs.map,
       inputs.sampler,
       { buffer: sea.swells },
+      seabed.texture.createView(),
+      { buffer: colliders.buffer },
     ]),
     quads: surface + sides,
   };

@@ -6,24 +6,30 @@ import { PARTICLES_PER_CELL, squashedDepth, worldToGrid, type SimulationConfig }
 import { Drift, wrapOffset, type CellOffset } from './drift';
 import { Foam } from './foam';
 import { colliderStructWgsl, MAX_COLLIDERS, SimulationParams, storeColliderWgsl } from './layouts';
-import { particleFormat, type ParticleFormat } from './particle-format';
+import { particleBytes, particleFormat, ROW_BYTES, type ParticleFormat } from './particle-format';
+import { Machinery } from './machinery';
 import { ParticleSorter } from './particle-sorter';
 import { Sea } from './sea';
+import { SeabedMap, type Seabed } from './seabed';
 import accumulatorWgsl from './shaders/accumulator.wgsl?raw';
+import calmWgsl from './shaders/calm.wgsl?raw';
 import colliderWgsl from './shaders/collider.wgsl?raw';
 import gridToParticlesWgsl from './shaders/grid-to-particles.wgsl?raw';
 import kernelWgsl from './shaders/kernel.wgsl?raw';
 import moveCollidersWgsl from './shaders/move-colliders.wgsl?raw';
+import noCalmWgsl from './shaders/no-calm.wgsl?raw';
 import particlesToGridWgsl from './shaders/particles-to-grid.wgsl?raw';
+import reactWgsl from './shaders/react.wgsl?raw';
 import reactionWgsl from './shaders/reaction.wgsl?raw';
 import recycleParticlesWgsl from './shaders/recycle-particles.wgsl?raw';
+import seaWgsl from './shaders/sea.wgsl?raw';
 import stirWgsl from './shaders/stir.wgsl?raw';
 import updateGridWgsl from './shaders/update-grid.wgsl?raw';
 import windowWgsl from './shaders/window.wgsl?raw';
 import { bindStage, createStage, createStagePipeline, runStage, type Stage } from './stage';
 import { SurfaceParticles } from './surface-particles';
 import { packSwells, type Swell } from './swell';
-import { placeWindow, type GridWindow } from './window';
+import { placeWindow, windowSlack, type GridWindow } from './window';
 
 /** Moves the water around a ray, like dragging a stick through it. World units. */
 export interface Stir {
@@ -40,10 +46,21 @@ export interface SolverOptions {
   /** Most foam particles. */
   readonly maxFoam?: number;
   readonly liveFoamOnly?: boolean;
+  /** Land in the sea. Needs one that is endless. */
+  readonly seabed?: Seabed;
+}
+
+/** Where the window goes in the next step. */
+interface Move {
+  readonly previous: GridWindow;
+  readonly shift: CellOffset;
 }
 
 /** More than this is hard to see and only costs time. */
 const DEFAULT_MAX_FOAM = 2 ** 18;
+/** WGSL that other solvers need to work with the colliders and to push the floating ones. */
+export const sharedColliderWgsl = colliderStructWgsl + colliderWgsl;
+export const sharedReactionWgsl = reactionWgsl;
 
 const ACCUMULATOR_CELL_BYTES = 16;
 const GRID_CELL_BYTES = 16;
@@ -64,7 +81,7 @@ const MAX_VISCOSITY = 0.15;
  * MLS-MPM fluid solver. Knows nothing about rendering or the DOM.
  *
  * Each substep runs four compute stages: particles to grid, grid update, collider motion, and grid
- * to particles.
+ * to particles. Boats with an engine add a fifth, see machinery.ts.
  * With a sea, the grid is only a window that can move through the tank. If that sea is endless, the
  * tank itself moves too.
  * Positions on the GPU are in grid cells, counted from the corner of the tank. See docs/architecture.md.
@@ -82,19 +99,25 @@ export class FluidSimulation {
   sortInterval = 0;
   /** Whether to keep `surface` up to date. */
   findsSurface = false;
+  /** Velocity in xyz and mass in w, for each cell. */
+  readonly gridBuffer: GPUBuffer;
+  readonly reactionBuffer: GPUBuffer;
+  /** Other solvers on the same grid. Each runs once per substep, before the particles move. */
+  readonly coupled: ((pass: GPUComputePassEncoder) => void)[] = [];
 
   readonly #params = new StructArray(SimulationParams);
   readonly #paramsBuffer: GPUBuffer;
-  readonly #reactionBuffer: GPUBuffer;
   readonly #accumulatorBuffer: GPUBuffer;
-  readonly #gridBuffer: GPUBuffer;
   readonly #cellCount: number;
   readonly #particlesToGrid: Stage;
   readonly #updateGrid: Stage;
   readonly #moveColliders: Stage;
   readonly #gridToParticles: Stage;
-  #recyclePipeline: GPUComputePipeline | null = null;
+  /** Propellers and fins of the colliders. */
+  readonly machinery: Machinery;
+  #recyclePipeline: Stage['pipeline'] | null = null;
   #particleCount = 0;
+  #isFresh = false;
   #nextParticle = 0;
   /** Downwards, in cells per substep². */
   #weight = 0;
@@ -111,6 +134,11 @@ export class FluidSimulation {
   readonly #drift: Drift | null;
   /** Cells that the tank has moved from where it started. */
   #driftCells: CellOffset = [0, 0];
+  /** Worked out ahead of the step that carries it out. */
+  #move: Move | null = null;
+  /** All open sea unless there is land. */
+  readonly seabed: SeabedMap;
+  readonly #hasSeabed: boolean;
   #swells: readonly Swell[] = [];
   #stir: Stir | null = null;
   /** Seconds. */
@@ -122,8 +150,10 @@ export class FluidSimulation {
     options: SolverOptions = {},
   ) {
     const { gridSize, maxParticles } = config;
-    this.format = particleFormat(options.compactParticles ?? false);
+    this.format = particleFormat(options.compactParticles ?? false, maxParticles);
     this.#window = placeWindow(config, this.#windowCenter);
+    this.#hasSeabed = options.seabed !== undefined;
+    this.seabed = new SeabedMap(device, options.seabed ?? null);
     this.#cellCount = gridSize[0] * gridSize[1] * gridSize[2];
 
     const createBuffer = (label: string, size: number, usage: GPUBufferUsageFlags) =>
@@ -131,7 +161,7 @@ export class FluidSimulation {
     const { STORAGE, UNIFORM, COPY_DST, COPY_SRC } = GPUBufferUsage;
     this.particleBuffer = createBuffer(
       'particles',
-      maxParticles * this.format.size,
+      particleBytes(this.format),
       STORAGE | COPY_DST | COPY_SRC,
     );
     this.#accumulatorBuffer = createBuffer(
@@ -139,13 +169,13 @@ export class FluidSimulation {
       this.#cellCount * ACCUMULATOR_CELL_BYTES,
       STORAGE,
     );
-    this.#gridBuffer = createBuffer('grid', this.#cellCount * GRID_CELL_BYTES, STORAGE);
+    this.gridBuffer = createBuffer('grid', this.#cellCount * GRID_CELL_BYTES, STORAGE);
     this.#paramsBuffer = createBuffer(
       'simulation params',
       SimulationParams.size,
       UNIFORM | COPY_DST,
     );
-    this.#reactionBuffer = createBuffer(
+    this.reactionBuffer = createBuffer(
       'collider reactions',
       MAX_COLLIDERS * REACTION_BYTES,
       STORAGE,
@@ -166,9 +196,27 @@ export class FluidSimulation {
       worldSize: config.worldSize,
       edgeWidth: config.sea?.edgeWidth ?? 2,
       isEndless: config.sea?.isEndless ? 1 : 0,
+      hasSeabed: this.#hasSeabed ? 1 : 0,
+      seabedScale: config.cellSize / this.seabed.pixel,
     });
 
     this.setViscosity(config.viscosity);
+    this.setFoamSpeed(1);
+
+    const sources = {
+      params: this.#paramsBuffer,
+      particles: this.particleBuffer,
+      format: this.format,
+      grid: this.gridBuffer,
+      colliders: this.colliders.buffer,
+    };
+    this.sea =
+      config.sea &&
+      new Sea(device, config, {
+        ...sources,
+        seabed: this.seabed.texture,
+        hasSeabed: this.#hasSeabed,
+      });
 
     const colliderModule = [colliderStructWgsl, colliderWgsl];
     this.#particlesToGrid = createStage(
@@ -180,20 +228,30 @@ export class FluidSimulation {
     this.#updateGrid = createStage(
       device,
       'update grid',
-      [...colliderModule, windowWgsl, stirWgsl, accumulatorWgsl, reactionWgsl, updateGridWgsl],
+      [
+        ...colliderModule,
+        windowWgsl,
+        stirWgsl,
+        accumulatorWgsl,
+        reactionWgsl,
+        reactWgsl,
+        ...(this.sea ? [seaWgsl, calmWgsl] : [noCalmWgsl]),
+        updateGridWgsl,
+      ],
       [
         this.#paramsBuffer,
         this.#accumulatorBuffer,
-        this.#gridBuffer,
+        this.gridBuffer,
         this.colliders.buffer,
-        this.#reactionBuffer,
+        this.reactionBuffer,
+        ...(this.sea ? [this.sea.columns] : []),
       ],
     );
     this.#moveColliders = createStage(
       device,
       'move colliders',
       [...colliderModule, windowWgsl, storeColliderWgsl, reactionWgsl, moveCollidersWgsl],
-      [this.#paramsBuffer, this.colliders.buffer, this.#reactionBuffer],
+      [this.#paramsBuffer, this.colliders.buffer, this.reactionBuffer],
     );
     this.#gridToParticles = createStage(
       device,
@@ -206,19 +264,12 @@ export class FluidSimulation {
         kernelWgsl,
         gridToParticlesWgsl,
       ],
-      [this.#paramsBuffer, this.particleBuffer, this.#gridBuffer, this.colliders.buffer],
+      [this.#paramsBuffer, this.particleBuffer, this.gridBuffer, this.colliders.buffer],
     );
-    const sources = {
-      params: this.#paramsBuffer,
-      particles: this.particleBuffer,
-      format: this.format,
-      grid: this.#gridBuffer,
-      colliders: this.colliders.buffer,
-    };
-    this.sea = config.sea && new Sea(device, config, sources);
+    this.machinery = new Machinery(device, config, sources);
     this.foam = new Foam(device, {
       ...sources,
-      seaFlows: this.sea?.flows ?? null,
+      sea: this.sea,
       capacity: Math.min(options.maxFoam ?? DEFAULT_MAX_FOAM, maxParticles),
       liveOnly: options.liveFoamOnly ?? true,
     });
@@ -245,6 +296,25 @@ export class FluidSimulation {
     return { min, max: add(min, scale(gridSize, cellSize)) };
   }
 
+  /** The same as it is drawn: a little smaller, but it moves without steps. As x and z. */
+  get drawnArea(): {
+    readonly min: readonly [number, number];
+    readonly max: readonly [number, number];
+  } {
+    const { cellSize, gridSize } = this.config;
+    const slack = windowSlack(this.config);
+    const [x, z] = this.#window.smoothOrigin;
+    const corner = this.#corner;
+    const min = [corner[0] + (x + slack) * cellSize, corner[2] + (z + slack) * cellSize] as const;
+    return {
+      min,
+      max: [
+        min[0] + (gridSize[0] - 2 * slack) * cellSize,
+        min[1] + (gridSize[2] - 2 * slack) * cellSize,
+      ],
+    };
+  }
+
   /**
    * How far the tank has moved from where it started, in metres. Always zero unless the sea is endless.
    * Positions on the GPU do not include it.
@@ -252,6 +322,17 @@ export class FluidSimulation {
   get drift(): Vec3 {
     const [x, z] = this.#driftCells;
     return [x * this.config.cellSize, 0, z * this.config.cellSize];
+  }
+
+  /** The lowest cell of the grid along x and z, counted from where the corner of the tank started. */
+  get gridStart(): CellOffset {
+    const { origin } = this.#window;
+    return [origin[0] + this.#driftCells[0], origin[2] + this.#driftCells[1]];
+  }
+
+  /** `drift` in cells. */
+  get driftCells(): CellOffset {
+    return this.#driftCells;
   }
 
   /** Where the corner of the tank is now. */
@@ -262,6 +343,17 @@ export class FluidSimulation {
   /** Depth of the water at rest in metres, if it were spread evenly over the grid. */
   get waterDepth(): number {
     return squashedDepth(this.config, this.#unsquashedDepth, this.#weight) * this.config.cellSize;
+  }
+
+  /**
+   * Where water ends up that was poured in at `height`, in a sea `depth` deep. It sinks a little under the
+   * weight of what is above it. All in metres.
+   */
+  settledHeight(height: number, depth: number): number {
+    const { cellSize } = this.config;
+    const squashed = (metres: number) =>
+      squashedDepth(this.config, metres / cellSize, this.#weight) * cellSize;
+    return squashed(depth) - squashed(Math.max(depth - height, 0));
   }
 
   /** In cells. */
@@ -276,11 +368,22 @@ export class FluidSimulation {
     // With particles, this has to wait for the next step, which moves them along.
     if (this.#particleCount > 0) return;
     if (this.#placeWindow().some((cells) => cells !== 0)) this.colliders.jump(this.drift);
+    this.sea?.markBedsOld();
+  }
+
+  /** Call when the picture of the seabed has changed. */
+  noticeSeabed(): void {
+    this.sea?.noticeSeabed();
   }
 
   /** Waves that cross the whole sea. Only has an effect if there is one. */
   setSwells(swells: readonly Swell[]): void {
     this.#swells = swells;
+  }
+
+  /** Call after filling the tank. With a sea, the next step takes the water out of all solids. */
+  leaveHulls(): void {
+    this.#isFresh = true;
   }
 
   /** Adds water at packed xyz world positions. Once full, the oldest particles are reused. */
@@ -301,6 +404,7 @@ export class FluidSimulation {
   }
 
   clear(): void {
+    this.#move = null;
     this.#particleCount = 0;
     this.#nextParticle = 0;
     this.#isSorted = false;
@@ -335,6 +439,11 @@ export class FluidSimulation {
     this.#params.set(0, { streamSpeed: this.#toSolverVelocity([speed, 0, 0])[0] });
   }
 
+  /** How much faster than usual water has to be to foam. */
+  setFoamSpeed(factor: number): void {
+    this.#params.set(0, { foamSpeed: factor });
+  }
+
   setStir(stir: Stir | null): void {
     this.#stir = stir;
   }
@@ -358,6 +467,29 @@ export class FluidSimulation {
   /** Call once per frame. `elapsed` is used to work out how fast each collider is moving. */
   setColliders(colliders: readonly Collider[], elapsed: number): void {
     this.colliders.update(colliders, elapsed);
+    this.machinery.update(this.colliders.slots, elapsed);
+  }
+
+  /** Decides where the grid will be in the next `step`, for those who have to know it before that. */
+  placeGrid(substeps: number): void {
+    if (this.#move || !this.#isStepping(substeps)) return;
+    const previous = this.#window;
+    this.#move = { previous, shift: this.#placeWindow() };
+  }
+
+  /** Whether the next `step` takes the grid somewhere else at once, after `placeGrid`. */
+  get isJumping(): boolean {
+    const { sea } = this.config;
+    if (!sea || !this.#move) return false;
+    const { previous, shift } = this.#move;
+    const { origin } = this.#window;
+    const alongX = Math.abs(origin[0] + shift[0] - previous.origin[0]);
+    const alongZ = Math.abs(origin[2] + shift[1] - previous.origin[2]);
+    return Math.max(alongX, alongZ) > sea.edgeWidth;
+  }
+
+  #isStepping(substeps: number): boolean {
+    return substeps > 0 && (this.#particleCount > 0 || this.coupled.length > 0);
   }
 
   /**
@@ -365,15 +497,22 @@ export class FluidSimulation {
    * once per frame.
    */
   step(encoder: GPUCommandEncoder, substeps: number): void {
-    if (substeps === 0 || this.#particleCount === 0) return;
-    const previous = this.#window;
-    const [shiftX, shiftZ] = this.#placeWindow();
+    const hasWater = this.#particleCount > 0;
+    if (!this.#isStepping(substeps)) return;
+    this.placeGrid(substeps);
+    const { previous, shift } = this.#move!;
+    this.#move = null;
+    const [shiftX, shiftZ] = shift;
     const hasShifted = shiftX !== 0 || shiftZ !== 0;
     const previousOrigin = subtract(previous.origin, [shiftX, 0, shiftZ]);
     const gridOffset = wrapOffset(this.#driftCells, this.config.gridSize);
-    if (hasShifted) this.colliders.drift = this.drift;
+    if (hasShifted) {
+      this.colliders.drift = this.drift;
+      this.sea?.markBedsOld();
+    }
     this.#uploadStir();
     this.#uploadSwells(substeps);
+    const slack = windowSlack(this.config);
     this.#params.set(0, {
       particleCount: this.#particleCount,
       substeps,
@@ -383,9 +522,15 @@ export class FluidSimulation {
       openSides: this.#window.openSides,
       previousOrigin,
       previousOpenSides: previous.openSides,
+      drawnOrigin: this.#window.smoothOrigin.map((cell) => cell + slack),
+      drawnInset: slack,
+      isFresh: this.#isFresh ? 1 : 0,
       shift: [shiftX, 0, shiftZ],
       gridOffset: [gridOffset[0], 0, gridOffset[1]],
+      colliderCount: this.colliders.count,
+      machineCount: this.machinery.count,
       seaOffset: wrapOffset(this.#driftCells, this.config.worldSize),
+      seabedCorner: this.seabed.pixelAt(this.#corner[0], this.#corner[2]),
     });
     this.device.queue.writeBuffer(this.#paramsBuffer, 0, this.#params.data);
 
@@ -397,36 +542,44 @@ export class FluidSimulation {
     this.#sort(encoder);
 
     const pass = encoder.beginComputePass({ label: 'fluid simulation' });
+    this.sea?.prepare(pass);
     if (this.#window.origin.some((cell, axis) => cell !== previousOrigin[axis])) {
       this.sea?.moveWindow(pass, this.#particleCount);
+    } else if (this.#isFresh) {
+      this.sea?.leaveHulls(pass, this.#particleCount);
     }
+    this.#isFresh = false;
     for (let i = 0; i < substeps; i++) {
-      runStage(pass, this.#particlesToGrid, this.#particleCount);
+      if (hasWater) runStage(pass, this.#particlesToGrid, this.#particleCount);
       runStage(pass, this.#updateGrid, this.#cellCount);
+      this.machinery.step(pass);
+      for (const substep of this.coupled) substep(pass);
       runStage(pass, this.#moveColliders);
       this.sea?.substep(pass);
-      runStage(pass, this.#gridToParticles, this.#particleCount);
+      if (hasWater) runStage(pass, this.#gridToParticles, this.#particleCount);
     }
-    this.foam.step(pass, this.#particleCount);
-    this.sea?.finish(pass);
-    if (this.findsSurface) {
+    if (hasWater) this.foam.step(pass, this.#particleCount);
+    this.sea?.finish(pass, this.#particleCount);
+    if (this.findsSurface && hasWater) {
       this.surface.reset();
       this.surface.step(pass, this.#particleCount);
     }
-    this.#surfaceIsCurrent = this.findsSurface;
+    this.#surfaceIsCurrent = this.findsSurface && hasWater;
     pass.end();
   }
 
   destroy(): void {
     this.particleBuffer.destroy();
     this.#accumulatorBuffer.destroy();
-    this.#gridBuffer.destroy();
+    this.gridBuffer.destroy();
     this.#paramsBuffer.destroy();
-    this.#reactionBuffer.destroy();
+    this.reactionBuffer.destroy();
     this.colliders.destroy();
+    this.machinery.destroy();
     this.foam.destroy();
     this.surface.destroy();
     this.sea?.destroy();
+    this.seabed.destroy();
     this.#sorter?.destroy();
   }
 
@@ -465,48 +618,57 @@ export class FluidSimulation {
       params: this.#paramsBuffer,
       particles: this.particleBuffer,
       format: this.format,
-      cellCount: this.#cellCount,
+      gridSize: this.config.gridSize,
     });
     this.#sorter.record(encoder, this.#particleCount);
     this.#isSorted = true;
   }
 
-  /** Written directly instead of through `StructArray`, since there can be millions. */
+  /**
+   * Rows as in `ParticleFormat`, but only `count` apart. Written directly instead of through
+   * `StructArray`, since there can be millions.
+   */
   #packParticles(positions: Float32Array, count: number, velocity: Vec3): Uint32Array<ArrayBuffer> {
-    const { size, offsets, density } = this.format;
+    const { rows, densityAtRest } = this.format;
     const { cellSize, maxParticles } = this.config;
     const corner = this.#corner;
-    const words = new Uint32Array((count * size) / 4);
+    const words = new Uint32Array((count * rows * ROW_BYTES) / 4);
     const floats = new Float32Array(words.buffer);
     const solverVelocity = this.#toSolverVelocity(velocity);
     for (let i = 0; i < count; i++) {
-      const start = (i * size) / 4;
+      const place = 4 * i;
       for (let axis = 0; axis < 3; axis++) {
         const world = positions[i * 3 + axis]!;
-        floats[start + offsets.position / 4 + axis] = (world - corner[axis]!) / cellSize;
+        floats[place + axis] = (world - corner[axis]!) / cellSize;
       }
-      floats.set(solverVelocity, start + offsets.velocity / 4);
-      words[start + density.offset / 4] = density.atRest;
-      words[start + offsets.id / 4] = (this.#nextParticle + i) % maxParticles;
+      words[place + 3] = densityAtRest;
+      const motion = 4 * (count + i);
+      floats.set(solverVelocity, motion);
+      words[motion + 3] = (this.#nextParticle + i) % maxParticles;
     }
     return words;
   }
 
   #writeParticles(data: Uint32Array<ArrayBuffer>, count: number): void {
-    const { size } = this.format;
+    const { rows, capacity } = this.format;
     const { queue } = this.device;
-    const beforeWrap = Math.min(count, this.config.maxParticles - this.#nextParticle);
-    const start = this.#nextParticle * size;
-    queue.writeBuffer(this.particleBuffer, start, data.buffer, 0, beforeWrap * size);
-    if (beforeWrap < count) {
-      queue.writeBuffer(this.particleBuffer, 0, data.buffer, beforeWrap * size);
+    const beforeWrap = Math.min(count, capacity - this.#nextParticle);
+    for (let row = 0; row < rows; row++) {
+      const from = row * count * ROW_BYTES;
+      const to = row * capacity * ROW_BYTES;
+      const size = beforeWrap * ROW_BYTES;
+      const start = to + this.#nextParticle * ROW_BYTES;
+      queue.writeBuffer(this.particleBuffer, start, data.buffer, from, size);
+      if (beforeWrap < count) {
+        const rest = count * ROW_BYTES - size;
+        queue.writeBuffer(this.particleBuffer, to, data.buffer, from + size, rest);
+      }
     }
   }
 
   /** Finds the oldest particles by their id, because sorting has moved them. */
   #recycleParticles(data: Uint32Array<ArrayBuffer>, count: number): void {
-    const { size, offsets } = this.format;
-    const header = new Uint32Array([this.#nextParticle, count, this.config.maxParticles]);
+    const header = new Uint32Array([this.#nextParticle, count, 0, 0]);
     const incoming = this.device.createBuffer({
       label: 'incoming particles',
       size: header.byteLength + data.byteLength,
@@ -516,7 +678,7 @@ export class FluidSimulation {
     this.device.queue.writeBuffer(incoming, header.byteLength, data);
 
     this.#recyclePipeline ??= createStagePipeline(this.device, 'recycle particles', [
-      `const PARTICLE_WORDS = ${size / 4}u;\nconst ID_WORD = ${offsets.id / 4}u;\n`,
+      this.format.wgsl,
       recycleParticlesWgsl,
     ]);
     const stage = bindStage(this.device, this.#recyclePipeline, [incoming, this.particleBuffer]);

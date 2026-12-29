@@ -7,7 +7,8 @@
 const BOUNCE = 0.2;
 // Share of the spin kept per substep. Removes the last bit of jitter at rest.
 const SPIN_KEPT = 0.9995;
-
+// Cells per step. A little less than the water can do, so that it can get out of the way.
+const MAX_SPEED = 0.8;
 // How far below its middle a boat keeps its weight, relative to half its height.
 const BALLAST_DEPTH = 0.7;
 
@@ -56,6 +57,27 @@ fn reach(collider: Collider) -> vec3f {
   return abs(x) + abs(y) + abs(z);
 }
 
+// The floor pushes a hull up at its lowest point, so a stern that hits it is lifted and the boat levels
+// out. A push in the middle would leave the boat standing on its end.
+fn pushedByFloor(collider: Collider) -> Collider {
+  // Around the boat's own axes, for a hull as round as `reach` says.
+  let up = unrotate(collider.rotation, vec3f(0.0, 1.0, 0.0));
+  let lowest = -collider.extent * collider.extent * up / length(collider.extent * up);
+  let contact = collider.center + rotate(collider.rotation, lowest);
+  let speed = colliderVelocityAt(collider, contact).y;
+  if (speed >= 0.0) {
+    return collider;
+  }
+  let lever = cross(lowest, up);
+  let turning = lever * collider.inverseInertia;
+  let momentum = -(1.0 + BOUNCE) * speed / (collider.inverseMass + dot(lever, turning));
+
+  var pushed = collider;
+  pushed.velocity.y += momentum * collider.inverseMass;
+  pushed.angularVelocity += rotate(collider.rotation, turning * momentum);
+  return pushed;
+}
+
 @compute @workgroup_size(MAX_COLLIDERS)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let index = id.x;
@@ -63,19 +85,25 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (collider.shape == SHAPE_NONE || collider.inverseMass == 0.0) {
     return;
   }
-  // At the edge of the window, particles press on one side only. Take just the lift from them there.
+  // At the edge of the window, particles press on one side only. Take just the lift from them there,
+  // and how it tilts the solid: the sea lifts the rest of it, see sea-solids.wgsl.
   let balance = saturate(1.0 - 2.0 * shareAtSea(collider.center.xz, collider.radius));
-  let force = takeForce(index) * vec3f(balance, 1.0, balance);
-  let torque = collider.radius * takeTorque(index) * balance;
+  let carried = 1.0 - max(collider.steady, collider.stillness);
+  // Water at rest presses the same on all sides, also while its particles are still finding their place.
+  let sideways = balance * (1.0 - collider.stillness);
+  let force = takeForce(index) * vec3f(sideways, carried, sideways);
+  let torque = collider.radius * takeTorque(index) * vec3f(carried, sideways, carried);
 
   collider.velocity += (force + collider.push) * collider.inverseMass + params.gravity;
+  // The last part is the outward pull of a spin, which keeps a boat flat while it turns.
+  let localSpin = unrotate(collider.rotation, collider.angularVelocity);
   let localTorque = unrotate(
     collider.rotation,
     torque + collider.twist + ballastTorque(collider),
-  );
+  ) - cross(localSpin, localSpin / collider.inverseInertia);
   collider.angularVelocity += rotate(collider.rotation, localTorque * collider.inverseInertia);
   collider.angularVelocity *= SPIN_KEPT;
-  collider.velocity = clamp(collider.velocity, vec3f(-0.5), vec3f(0.5));
+  collider.velocity *= min(1.0, MAX_SPEED / max(length(collider.velocity), 1e-6));
 
   collider.center += collider.velocity;
   collider.rotation = turned(collider.rotation, collider.angularVelocity);
@@ -87,6 +115,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
   let size = params.worldSize;
   let margin = min(reach(collider), 0.5 * size);
+  if (isBoat(collider.shape) && collider.center.y < margin.y) {
+    collider = pushedByFloor(collider);
+  }
   let inside = clamp(collider.center, margin, size - margin);
   let hit = inside != collider.center;
   let inwards = (inside - collider.center) * collider.velocity > vec3f(0.0);

@@ -10,6 +10,12 @@
         aspect-ratio: 2 / 1;
         margin: 8px 0;
       }
+      .scene {
+        position: relative;
+      }
+      .scene .loading {
+        position: absolute;
+      }
     </style>
   </head>
   <body>
@@ -20,9 +26,12 @@
         The tank below is one HTML tag. Its background is transparent, so the page shows through.
         Drag across the water to push it.
       </p>
-      <webgpu-water tank-width="3" tank-height="0.8" tank-depth="0.8" fill="0.45">
-        <p>Your browser does not support WebGPU, so the water is not shown.</p>
-      </webgpu-water>
+      <div class="scene">
+        <webgpu-water tank-width="3" tank-height="0.8" tank-depth="0.8" fill="0.45">
+          <p>Your browser does not support WebGPU, so the water is not shown.</p>
+        </webgpu-water>
+        <p class="loading" role="status">Loading…</p>
+      </div>
       <pre><code>&lt;script type="module"&gt;
   import 'webgpu-water-physics/element';
 &lt;/script&gt;
@@ -34,6 +43,12 @@
     </main>
     <script type="module">
       import 'webgpu-water-physics/element';
+
+      const scene = document.querySelector('webgpu-water');
+      const loading = document.querySelector('.loading');
+      const hide = () => (loading.hidden = true);
+      scene.addEventListener('ready', hide);
+      scene.addEventListener('error', hide);
     </script>
   </body>
 </html>

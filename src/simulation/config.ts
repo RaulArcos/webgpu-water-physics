@@ -27,6 +27,8 @@ const MIN_ENDLESS_MARGIN_CELLS = 40;
 
 /** Particles in a cell of undisturbed water. */
 export const PARTICLES_PER_CELL = 4;
+/** kg/m³ */
+export const WATER_DENSITY = 1000;
 
 /** Exponent of the Tait equation of state, the usual choice for water. */
 const TAIT_EXPONENT = 7;
@@ -43,7 +45,17 @@ const DEFAULT_STEP_SIZE = 0.5;
 /** Most particles one compute dispatch can cover: 65535 workgroups of 64. */
 const DISPATCH_LIMIT = 65_535 * 64;
 
+/** Cells along each side of the blocks that solvers work with. */
+const BLOCK_SIZE = 4;
+/** Most blocks in a grid. Each is a workgroup, and a dispatch can start 65535 of them. */
+const MAX_BLOCKS = 65_500;
+/** How much larger cells get each time that a grid turns out to have too many blocks. */
+const COARSER = 1.005;
+
 const REFERENCE_GRAVITY = 9.81;
+
+/** Relative to the longer side of the tank. */
+const DEFAULT_HORIZON = 2.5;
 
 /** Time for a particle's tracked density to settle on the measured one. */
 const DENSITY_CORRECTION_SECONDS = 0.05;
@@ -68,6 +80,15 @@ export interface SimulationOptions {
   readonly window?: WindowOptions;
   /** Lets the tank travel with the window through a sea without walls. Needs `window`. */
   readonly isEndless?: boolean;
+  /**
+   * The window has a multiple of this many cells on each side, and only moves by as many. For solvers on
+   * the same grid that work with blocks of cells.
+   */
+  readonly windowStep?: number;
+  /** Draw the window where it would be without steps. On by default. */
+  readonly smoothWindow?: boolean;
+  /** Metres from the middle of an endless sea to where nothing more of it is drawn. */
+  readonly horizon?: number;
 }
 
 /** In metres. */
@@ -95,7 +116,13 @@ export interface SimulationConfig {
   /** Size of the whole tank in cells. Larger than the grid if there is a sea. */
   readonly worldSize: Vec3;
   /** Null if the grid covers the whole tank. Otherwise in cells. */
-  readonly sea: { readonly edgeWidth: number; readonly isEndless: boolean } | null;
+  readonly sea: {
+    readonly edgeWidth: number;
+    readonly isEndless: boolean;
+    readonly windowStep: number;
+    readonly isSmooth: boolean;
+    readonly horizon: number;
+  } | null;
   readonly maxParticles: number;
   /** Kinematic viscosity at the start, in m²/s. */
   readonly viscosity: number;
@@ -130,15 +157,24 @@ export function createSimulationConfig(options: SimulationOptions): SimulationCo
   };
 
   const volume = covered.width * requested.height * covered.depth;
-  const cellSize = Math.cbrt(volume / cellBudget);
-  const cells = (size: number) => Math.max(MIN_CELLS, Math.round(size / cellSize));
-  const gridSize: Vec3 = [cells(covered.width), cells(requested.height), cells(covered.depth)];
+  const { windowStep = 1 } = options;
+  const wholeSteps = (count: number) =>
+    window ? Math.max(Math.round(count / windowStep), 1) * windowStep : count;
+  const cellsAcross = (size: number, cell: number) => Math.max(MIN_CELLS, Math.round(size / cell));
+  const gridOf = (cell: number): Vec3 => [
+    wholeSteps(cellsAcross(covered.width, cell)),
+    cellsAcross(requested.height, cell),
+    wholeSteps(cellsAcross(covered.depth, cell)),
+  ];
+  const cellSize = fitCellSize(Math.cbrt(volume / cellBudget), gridOf);
+  const cells = (size: number) => cellsAcross(size, cellSize);
+  const gridSize = gridOf(cellSize);
   const isEndless = window !== undefined && (options.isEndless ?? false);
   const margin = isEndless ? 2 * MIN_ENDLESS_MARGIN_CELLS : 0;
   const worldSize: Vec3 = [
-    Math.max(cells(requested.width), gridSize[0] + margin),
+    Math.max(wholeSteps(cells(requested.width)), gridSize[0] + margin),
     gridSize[1],
-    Math.max(cells(requested.depth), gridSize[2] + margin),
+    Math.max(wholeSteps(cells(requested.depth)), gridSize[2] + margin),
   ];
   const [width, height, depth] = scale(worldSize, cellSize);
   const tank: TankSize = { width, height, depth };
@@ -161,6 +197,13 @@ export function createSimulationConfig(options: SimulationOptions): SimulationCo
       ? {
           edgeWidth: Math.max(window.edge / cellSize, MIN_EDGE_CELLS),
           isEndless,
+          windowStep,
+          isSmooth: options.smoothWindow ?? true,
+          horizon: Math.max(
+            options.horizon ?? DEFAULT_HORIZON * Math.max(width, depth),
+            width,
+            depth,
+          ),
         }
       : null,
     maxParticles: Math.min(
@@ -172,6 +215,16 @@ export function createSimulationConfig(options: SimulationOptions): SimulationCo
     isLooped: options.isLooped ?? false,
     densityCorrection: 1 - Math.exp(-timeStep / DENSITY_CORRECTION_SECONDS),
   };
+}
+
+/** The size of the smallest cells, from `cellSize` up, whose grid is not too large for the GPU. */
+function fitCellSize(cellSize: number, gridOf: (cellSize: number) => Vec3): number {
+  const [x, y, z] = gridOf(cellSize).map((cells) => Math.ceil(cells / BLOCK_SIZE)) as [
+    number,
+    number,
+    number,
+  ];
+  return x * y * z > MAX_BLOCKS ? fitCellSize(cellSize * COARSER, gridOf) : cellSize;
 }
 
 /**
@@ -198,4 +251,14 @@ function requirePositive(name: string, value: number): void {
   if (!(value > 0 && Number.isFinite(value))) {
     throw new WaterError('invalid-option', `${name} must be a positive number`);
   }
+}
+
+/** The solver measures mass in particles. In kg. */
+export function particleMass({ cellSize }: SimulationConfig): number {
+  return (WATER_DENSITY * cellSize ** 3) / PARTICLES_PER_CELL;
+}
+
+/** Turns newtons into the momentum that they give in one substep, in solver units. */
+export function forceScale(config: SimulationConfig): number {
+  return config.timeStep ** 2 / (particleMass(config) * config.cellSize);
 }

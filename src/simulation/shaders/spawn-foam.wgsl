@@ -3,12 +3,14 @@
 // Follows the idea of Ihmsen et al. (2012): foam comes from water that is both turbulent and fast.
 
 @group(0) @binding(0) var<uniform> params: SimulationParams;
-@group(0) @binding(1) var<storage, read> particles: array<StoredParticle>;
+@group(0) @binding(1) var<storage, read> particles: array<ParticleRow>;
 @group(0) @binding(2) var<storage, read_write> foam: array<FoamParticle>;
 // Total number spawned so far. Its remainder is the next place in the ring.
 @group(0) @binding(3) var<storage, read_write> cursor: atomic<u32>;
 @group(0) @binding(4) var<storage, read_write> list: FoamList;
 
+// Share of full water. Above the second value, a particle is not at the surface.
+const SURFACE_DENSITY = vec2f(0.75, 0.95);
 // Bubbles per second from one particle of the wildest water.
 const SPAWN_RATE = 45.0;
 const MAX_PER_FRAME = 6u;
@@ -16,6 +18,8 @@ const MAX_PER_FRAME = 6u;
 const TURBULENCE = vec2f(0.35, 1.3);
 // m/s
 const SPEED = vec2f(0.4, 1.6);
+// Unrest between which water starts to foam, see calm.wgsl.
+const AWAKE = vec2f(0.2, 0.5);
 // Seconds. Most bubbles pop early and a few last, which leaves thin trails.
 const LIFETIME = vec2f(0.6, 6.0);
 
@@ -42,21 +46,27 @@ fn airTaken(particle: Particle) -> f32 {
   let shear = toMetres * sqrt(
     dot(gradient[0], gradient[0]) + dot(gradient[1], gradient[1]) + dot(gradient[2], gradient[2]),
   );
+  let calm = max(params.foamSpeed, 0.01);
   let speed = toMetres * length(particle.velocity);
-  let nearSurface = 1.0 - smoothstep(0.75, 0.95, particle.density / params.restDensity);
+  let nearSurface = 1.0 - smoothstep(SURFACE_DENSITY.x, SURFACE_DENSITY.y, particle.density / params.restDensity);
   return nearSurface *
-    smoothstep(TURBULENCE.x, TURBULENCE.y, shear) *
-    smoothstep(SPEED.x, SPEED.y, speed);
+    smoothstep(TURBULENCE.x, TURBULENCE.y, shear / calm) *
+    smoothstep(SPEED.x, SPEED.y, speed / calm);
 }
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= params.particleCount) {
+  if (id.x >= params.particleCount || isParked(id.x)) {
+    return;
+  }
+  // Most particles are deep in the water. Do not even load those.
+  if (particleDensity(id.x) >= SURFACE_DENSITY.y * params.restDensity) {
     return;
   }
   let particle = loadParticle(id.x);
   let seconds = params.timeStep * f32(params.substeps);
-  let expected = SPAWN_RATE * airTaken(particle) * seconds;
+  let awake = smoothstep(AWAKE.x, AWAKE.y, unrestAt(vec2i(floor(particle.position.xz))));
+  let expected = SPAWN_RATE * airTaken(particle) * awake * seconds;
   if (expected <= 0.0) {
     return;
   }

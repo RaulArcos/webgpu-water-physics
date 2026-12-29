@@ -16,6 +16,8 @@ const SURFACE = 0.55;
 // How fast bubbles come up, in m/s.
 const RISE_SPEED = 0.5;
 const WALL_MARGIN = 0.01;
+// Cells from a point to the furthest grid node that it reads.
+const STENCIL_REACH = 1.5;
 
 // The water around a bubble.
 struct Surroundings {
@@ -76,6 +78,23 @@ fn waterAt(position: vec3f) -> Surroundings {
   return water;
 }
 
+// Whether a bubble is in an open container without any water where it is. The walls are thin, so
+// what is measured next to one also counts the water on its other side. Further in, it does not.
+fn isInDryHold(collider: Collider, position: vec3f) -> bool {
+  if (collider.shape != SHAPE_CONTAINER) {
+    return false;
+  }
+  let local = unrotate(collider.rotation, position - collider.center);
+  let room = collider.extent.xz - CONTAINER_WALL;
+  if (any(abs(local.xz) > room) || abs(local.y) > collider.extent.y) {
+    return false;
+  }
+  let reach = max(room - STENCIL_REACH, vec2f(0.0));
+  let inner = clamp(local.xz, -reach, reach);
+  let place = collider.center + rotate(collider.rotation, vec3f(inner.x, local.y, inner.y));
+  return waterAt(place).wetness < IN_WATER.x;
+}
+
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= select(CAPACITY, list.previousCount, LIVE_ONLY)) {
@@ -99,15 +118,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   bubble.velocity = mix(flying, carried, held);
   bubble.position += bubble.velocity * steps;
 
-  for (var i = 0u; i < MAX_COLLIDERS; i++) {
+  for (var i = 0u; i < params.colliderCount; i++) {
     if (colliders[i].shape == SHAPE_NONE) {
       continue;
     }
-    let surface = colliderSurface(loadCollider(i), bubble.position);
+    let collider = loadCollider(i);
+    let surface = colliderSurface(collider, bubble.position);
     if (surface.distance < 0.0) {
       bubble.position -= surface.normal * surface.distance;
       // Spray that lands on something dry is gone.
       bubble.life *= held;
+    }
+    if (isInDryHold(collider, bubble.position)) {
+      bubble.life = 0.0;
     }
   }
 

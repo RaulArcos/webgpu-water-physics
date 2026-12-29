@@ -1,8 +1,11 @@
 import { colliderStructWgsl, FoamLayout, foamWgsl, storeFoamWgsl } from './layouts';
 import type { ParticleFormat } from './particle-format';
+import type { Sea } from './sea';
+import calmWgsl from './shaders/calm.wgsl?raw';
 import colliderWgsl from './shaders/collider.wgsl?raw';
 import kernelWgsl from './shaders/kernel.wgsl?raw';
 import moveFoamWgsl from './shaders/move-foam.wgsl?raw';
+import noCalmWgsl from './shaders/no-calm.wgsl?raw';
 import seaWgsl from './shaders/sea.wgsl?raw';
 import spawnFoamWgsl from './shaders/spawn-foam.wgsl?raw';
 import startFoamListWgsl from './shaders/start-foam-list.wgsl?raw';
@@ -16,7 +19,7 @@ export interface FoamSources {
   readonly grid: GPUBuffer;
   readonly colliders: GPUBuffer;
   /** Speeds of the sea around the particles. Null without one. */
-  readonly seaFlows: GPUBuffer | null;
+  readonly sea: Sea | null;
   /** Most bubbles to keep. */
   readonly capacity: number;
   /** Go through a list of the bubbles that exist, instead of all there is room for. */
@@ -94,11 +97,26 @@ export class Foam {
       [constants, startFoamListWgsl],
       [this.list, this.#moveArguments],
     );
+    const columns = sources.sea?.columns;
     this.#spawn = createStage(
       device,
       'spawn foam',
-      [constants, sources.format.wgsl, foamWgsl, storeFoamWgsl, spawnFoamWgsl],
-      [sources.params, sources.particles, this.buffer, this.#cursor, this.list],
+      [
+        constants,
+        sources.format.wgsl,
+        ...(columns ? [windowWgsl, seaWgsl, calmWgsl] : [noCalmWgsl]),
+        foamWgsl,
+        storeFoamWgsl,
+        spawnFoamWgsl,
+      ],
+      [
+        sources.params,
+        sources.particles,
+        this.buffer,
+        this.#cursor,
+        this.list,
+        ...(columns ? [columns] : []),
+      ],
     );
     this.#move = createStage(
       device,
@@ -120,7 +138,7 @@ export class Foam {
         sources.grid,
         sources.colliders,
         this.list,
-        sources.seaFlows ?? this.#noFlows,
+        sources.sea?.flows ?? this.#noFlows,
       ],
     );
   }

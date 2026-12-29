@@ -1,4 +1,5 @@
 import { WaterError } from './errors';
+import type { AttachedExtension, WaterExtension } from './extension';
 import { FrameLoop } from './frame-loop';
 import { buildOnGpu, requestDevice } from './gpu/device';
 import { PointerControls, type InteractionOptions } from './interaction/pointer-controls';
@@ -17,7 +18,7 @@ import { OrbitCamera, type CameraOptions } from './rendering/orbit-camera';
 import { ResolutionGovernor } from './rendering/resolution-governor';
 import { endlessReach } from './rendering/sea-surface';
 import { WaterRenderer } from './rendering/water-renderer';
-import type { Collider } from './simulation/collider';
+import { isInBox, isVessel, type Collider } from './simulation/collider';
 import {
   createSimulationConfig,
   PARTICLES_PER_CELL,
@@ -28,9 +29,14 @@ import {
 } from './simulation/config';
 import { EmitterFlow, type Emitter } from './simulation/emitter';
 import { FixedStepClock } from './simulation/fixed-step-clock';
-import { FluidSimulation } from './simulation/fluid-simulation';
-import { particleFormat } from './simulation/particle-format';
+import {
+  FluidSimulation,
+  sharedColliderWgsl,
+  sharedReactionWgsl,
+} from './simulation/fluid-simulation';
+import { particleBytes, particleFormat } from './simulation/particle-format';
 import { fillBox, type Box } from './simulation/seeding';
+import type { Seabed } from './simulation/seabed';
 import type { Swell } from './simulation/swell';
 
 /**
@@ -46,6 +52,11 @@ export interface DetailArea {
   center?: readonly [x: number, z: number];
   /** Metres over which it blends into the sea around it. */
   edge?: number;
+  /**
+   * Whether it is drawn as if it moved evenly. With extensions, the particles can only follow in steps of a
+   * few cells. Defaults to true.
+   */
+  smooth?: boolean;
 }
 
 /**
@@ -82,6 +93,8 @@ export interface WaterOptions {
   maxFill?: number;
   colliders?: Collider[];
   emitters?: Emitter[];
+  /** Other simulations in the same tank, such as sand from webgpu-solids-physics. */
+  extensions?: readonly WaterExtension[];
   appearance?: AppearanceOptions;
   /** Speed at the cost of accuracy or sharpness: a preset, or any of the options one by one. */
   performance?: PerformancePreset | PerformanceOptions;
@@ -98,6 +111,10 @@ export interface WaterOptions {
   endless?: boolean;
   /** Waves that come from far away. At most 8. Needs a `detailArea`. */
   swell?: readonly Swell[];
+  /** Metres from the `detailArea` to where an `endless` sea ends. Defaults to 2.5 times the tank. */
+  horizon?: number;
+  /** Land in an `endless` sea. The land itself has to come from an extension. */
+  seabed?: Seabed;
   camera?: CameraOptions;
   interaction?: InteractionOptions;
   /** Start running right away. */
@@ -124,12 +141,14 @@ const DEFAULT_REAL_TIME_FPS = 58;
 /** Rendering above 1 on ordinary screens smooths the edges. Above 2 only costs time. */
 const PIXEL_RATIO_RANGE = [1.5, 2] as const;
 /**
- * Seconds without new foam when the tank starts with still water. It settles a little under its own
- * weight at first, which is not the kind of movement that makes foam.
+ * Seconds without new foam when the tank starts with still water, or the detail area jumps to some. It
+ * settles a little under its own weight at first, which is not the kind of movement that makes foam.
  */
 const SETTLE_SECONDS = 1;
 /** Width of the edge of a `DetailArea`, relative to its smaller side. */
 const DEFAULT_EDGE = 0.18;
+/** Extensions may work with blocks of this many cells, which have to stay whole. */
+const EXTENSION_BLOCK = 4;
 
 /** Creates a water simulation that draws into `canvas`. Rejects with a `WaterError`. */
 export async function createWater(
@@ -139,6 +158,7 @@ export async function createWater(
   const device = await requestDevice();
   try {
     const water = await buildOnGpu(device, () => new Water(device, canvas, options));
+    await water.show();
     if (options.autoplay ?? true) water.play();
     return water;
   } catch (error) {
@@ -169,7 +189,9 @@ export class Water {
   readonly #resizeObserver: ResizeObserver;
   readonly #frameCallbacks = new Set<FrameCallback>();
   readonly #fill: number | readonly Box[];
+  readonly #extensions: readonly AttachedExtension[];
   readonly #pixelRatio: number;
+  readonly #seabed: Seabed | null;
   readonly #startCenter: readonly [x: number, z: number];
   readonly #governor = new ResolutionGovernor();
   #performance: ResolvedPerformance;
@@ -179,6 +201,7 @@ export class Water {
   #gravity: Vec3;
   #stream: number | null;
   #time = 0;
+  /** When the water was last put in place. */
   #startTime = 0;
   #destroyed = false;
 
@@ -195,6 +218,9 @@ export class Water {
     if (options.endless && !options.detailArea) {
       throw new WaterError('invalid-option', 'endless needs a detailArea');
     }
+    if (options.seabed && !options.endless) {
+      throw new WaterError('invalid-option', 'seabed needs endless');
+    }
     if (options.swell?.length && !options.detailArea) {
       throw new WaterError('invalid-option', 'swell needs a detailArea');
     }
@@ -205,6 +231,9 @@ export class Water {
       tank,
       window,
       isEndless: options.endless ?? false,
+      smoothWindow: options.detailArea?.smooth,
+      horizon: options.horizon,
+      windowStep: options.extensions?.length ? EXTENSION_BLOCK : 1,
       cells: chooseCellCount(options, { ...tank, ...window }, fill),
       stepSize: performance.stepSize,
       maxWaterDepth: resolveWaterDepth(performance.maxWaterDepth, tank, fill),
@@ -214,7 +243,7 @@ export class Water {
       maxFill: options.maxFill ?? Math.max(DEFAULT_MAX_FILL, typeof fill === 'number' ? fill : 0),
     });
     if (
-      config.maxParticles * particleFormat(performance.compactParticles).size >
+      particleBytes(particleFormat(performance.compactParticles, config.maxParticles)) >
       device.limits.maxStorageBufferBindingSize
     ) {
       throw new WaterError('invalid-option', 'This GPU cannot hold that many particles');
@@ -250,7 +279,11 @@ export class Water {
     this.#fill =
       typeof fill === 'number' ? fill : fill.map((box) => clampBox(box, tankMin, tankMax));
 
-    this.#simulation = new FluidSimulation(device, config, performance);
+    this.#simulation = new FluidSimulation(device, config, {
+      ...performance,
+      seabed: options.seabed,
+    });
+    this.#seabed = options.seabed ?? null;
     this.#simulation.moveWindow(this.#detailCenter);
     // Without walls, there is only the detail area to keep in view.
     const isEndless = config.sea?.isEndless ?? false;
@@ -262,8 +295,39 @@ export class Water {
       isEndless ? { viewDistance: 2 * endlessReach(config) } : {},
     );
     this.#simulation.foam.enabled = appearance.foam > 0;
+    this.#simulation.setFoamSpeed(appearance.foamSpeed);
     this.#renderer = new WaterRenderer(context, format, this.#simulation, appearance, performance);
     this.#applyPerformance();
+    const { gridBuffer, reactionBuffer, colliders } = this.#simulation;
+    this.#extensions = (options.extensions ?? []).map((extension) =>
+      extension.attach({
+        device,
+        tank: config.tank,
+        tankOrigin: config.tankOrigin,
+        cellSize: config.cellSize,
+        timeStep: config.timeStep,
+        gridSize: config.gridSize,
+        isLooped: config.isLooped,
+        isEndless: config.sea?.isEndless ?? false,
+        gravity,
+        gridBuffer,
+        colliderBuffer: colliders.buffer,
+        reactionBuffer,
+        colliderWgsl: sharedColliderWgsl,
+        reactionWgsl: sharedReactionWgsl,
+        seabed: options.seabed
+          ? {
+              texture: this.#simulation.seabed.texture,
+              corner: this.#simulation.seabed.corner,
+              pixel: this.#simulation.seabed.pixel,
+              changed: () => this.#simulation.noticeSeabed(),
+            }
+          : null,
+      }),
+    );
+    for (const extension of this.#extensions) {
+      this.#simulation.coupled.push((pass) => extension.substep(pass));
+    }
     this.#clock = new FixedStepClock(config.timeStep, 1 / realTimeFps);
     const bounds = () => (isEndless ? this.#simulation.coveredArea : view);
     this.#controls = new PointerControls(canvas, this.camera, bounds, {
@@ -288,7 +352,15 @@ export class Water {
 
     this.#loop = new FrameLoop(canvas, (elapsed) => this.#advance(elapsed));
     this.#resizeObserver = new ResizeObserver(() => this.#resize());
-    this.#resizeObserver.observe(canvas);
+  }
+
+  /**
+   * Draws from now on, once the extensions are ready too.
+   * @internal
+   */
+  async show(): Promise<void> {
+    await Promise.all(this.#extensions.map(async ({ ready }) => ready));
+    this.#resizeObserver.observe(this.#canvas);
   }
 
   get gravity(): Vec3 {
@@ -322,6 +394,7 @@ export class Water {
     this.#appearance = { ...this.#appearance, ...options };
     const appearance = resolveAppearance(this.#appearance, this.tank.height);
     this.#simulation.foam.enabled = appearance.foam > 0;
+    this.#simulation.setFoamSpeed(appearance.foamSpeed);
     this.#renderer.setAppearance(appearance);
   }
 
@@ -385,15 +458,16 @@ export class Water {
     const random = createRandom(1);
     this.#startTime = this.#time;
     this.#simulation.clear();
+    this.#simulation.setGravity(this.#gravity);
     this.detailCenter = this.#startCenter;
     this.#simulation.colliders.reset();
+    if (this.#seabed) this.#simulation.seabed.restore();
+    for (const extension of this.#extensions) extension.reset();
     for (const box of this.#startingWater()) {
-      this.#simulation.addParticles(fillBox(box, this.#simulation.config.particleSpacing, random), [
-        this.#stream ?? 0,
-        0,
-        0,
-      ]);
+      const positions = fillBox(box, this.#simulation.config.particleSpacing, random);
+      this.#simulation.addParticles(this.#leaveRoom(positions), [this.#stream ?? 0, 0, 0]);
     }
+    this.#simulation.leaveHulls();
     // A paused tank is drawn too, so its solids have to be there before the first frame.
     this.#simulation.setColliders(this.colliders, 0);
   }
@@ -412,6 +486,7 @@ export class Water {
     this.#resizeObserver.disconnect();
     this.#controls.destroy();
     this.#renderer.destroy();
+    for (const extension of this.#extensions) extension.destroy();
     this.#simulation.destroy();
     this.#context.unconfigure();
     this.#device.destroy();
@@ -428,6 +503,39 @@ export class Water {
     this.#simulation.findsSurface = this.#performance.skipHiddenParticles;
   }
 
+  /**
+   * Drops the positions that are already taken by an extension, or in an open vessel. With a seabed,
+   * they are only parked, see move-window.wgsl.
+   */
+  #leaveRoom(positions: Float32Array): Float32Array {
+    const vessels = this.colliders.filter(isVessel);
+    const seabed = this.#seabed;
+    if (this.#extensions.length === 0 && vessels.length === 0 && !seabed) return positions;
+    const isTaken = (x: number, y: number, z: number) =>
+      (seabed && y < landAt(seabed, x, z)) ||
+      this.#extensions.some((extension) => extension.occupies(x, y, z)) ||
+      vessels.some((vessel) => isInBox(vessel, [x, y, z]));
+    if (seabed) {
+      const level = typeof this.#fill === 'number' ? this.tank.height * this.#fill : 0;
+      for (let i = 0; i < positions.length; i += 3) {
+        const y = positions[i + 1]!;
+        if (!isTaken(positions[i]!, y, positions[i + 2]!)) continue;
+        // These come up later as still water, which has to be settled by then.
+        const height = y < level ? this.#simulation.settledHeight(y, level) : y;
+        positions[i + 1] = -Math.max(height, 1e-3);
+      }
+      return positions;
+    }
+    let kept = 0;
+    for (let i = 0; i < positions.length; i += 3) {
+      const [x, y, z] = [positions[i]!, positions[i + 1]!, positions[i + 2]!];
+      if (isTaken(x, y, z)) continue;
+      positions.copyWithin(kept, i, i + 3);
+      kept += 3;
+    }
+    return positions.subarray(0, kept);
+  }
+
   #advance(elapsed: number): void {
     for (const callback of this.#frameCallbacks) callback(elapsed);
     const { targetFps, minPixelRatio } = this.#performance;
@@ -439,19 +547,36 @@ export class Water {
     const substeps = this.#clock.advance(elapsed);
     const simulated = substeps * config.timeStep;
     this.#time += simulated;
-    const isSettled = this.#time - this.#startTime > SETTLE_SECONDS;
-    this.#simulation.foam.spawns = isSettled || typeof this.#fill !== 'number';
     this.#simulation.setGravity(this.#gravity);
     this.#simulation.setSwells(this.#swell);
     this.#simulation.setStream(this.#stream ?? 0);
-    this.#simulation.setStir(this.#controls.stir(elapsed));
+    const stir = this.#controls.stir(elapsed);
+    this.#simulation.setStir(stir);
     this.#simulation.setColliders(this.colliders, elapsed);
     for (const emitter of this.emitters) {
       const positions = this.#emitterFlow.emit(emitter, simulated, config.particleSpacing);
       this.#simulation.addParticles(positions, emitter.velocity);
     }
 
+    const { colliders } = this;
+    this.#simulation.placeGrid(substeps);
+    if (this.#simulation.isJumping) this.#startTime = this.#time;
+    const isSettled = this.#time - this.#startTime > SETTLE_SECONDS;
+    this.#simulation.foam.spawns = isSettled || typeof this.#fill !== 'number';
+    const { gridStart, driftCells } = this.#simulation;
     this.#submit((encoder) => {
+      for (const extension of this.#extensions) {
+        extension.beginFrame(encoder, {
+          elapsed,
+          substeps,
+          gravity: this.#gravity,
+          stir,
+          colliders,
+          slots: this.#simulation.colliders.slots,
+          gridStart,
+          driftCells,
+        });
+      }
       this.#simulation.step(encoder, substeps);
       this.#simulation.colliders.recordRead(encoder);
       this.#render(encoder);
@@ -476,9 +601,13 @@ export class Water {
   }
 
   #render(encoder: GPUCommandEncoder): void {
-    const aspect = this.#canvas.width / this.#canvas.height;
-    const camera = this.camera.frame(aspect, this.#simulation.drift);
-    this.#renderer.render(encoder, camera, this.#performance.smoothMotion ? this.#clock.ahead : 0);
+    const { width, height } = this.#canvas;
+    const camera = this.camera.frame(width / height, this.#simulation.drift);
+    const ahead = this.#performance.smoothMotion ? this.#clock.ahead : 0;
+    // There is one backdrop, so only the first extension is drawn.
+    const inPlace = this.camera.frame(width / height);
+    const backdrop = this.#extensions[0]?.render(encoder, inPlace, { width, height }, ahead);
+    this.#renderer.render(encoder, camera, ahead, backdrop);
   }
 
   #submit(record: (encoder: GPUCommandEncoder) => void): void {
@@ -489,13 +618,19 @@ export class Water {
 }
 
 function detailWindow(
-  { detailArea, stream }: WaterOptions,
+  { detailArea, stream, extensions, endless }: WaterOptions,
   tank: TankSize,
   fill: number | readonly Box[],
 ): WindowOptions | undefined {
   if (!detailArea) return undefined;
   if (typeof fill !== 'number') {
     throw new WaterError('invalid-option', 'detailArea needs fill to be a number');
+  }
+  if (extensions?.length && !endless) {
+    throw new WaterError(
+      'invalid-option',
+      'detailArea only works with extensions if it is endless',
+    );
   }
   if (stream !== undefined) {
     throw new WaterError('invalid-option', 'detailArea does not work with stream');
@@ -506,6 +641,11 @@ function detailWindow(
     depth: Math.min(depth, tank.depth),
     edge,
   };
+}
+
+function landAt(seabed: Seabed, x: number, z: number): number {
+  const isInside = Math.abs(x) < seabed.width / 2 && Math.abs(z) < seabed.depth / 2;
+  return isInside ? seabed.height(x, z) : 0;
 }
 
 function resolveWaterDepth(

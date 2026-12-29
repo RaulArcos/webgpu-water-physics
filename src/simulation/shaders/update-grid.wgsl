@@ -9,6 +9,8 @@
 
 // Cells per substep. Only reached by stray droplets and very fast colliders.
 const MAX_SPEED = 0.9;
+// Half a cell. Solids stop the water in every cell that they reach into.
+const CELL_REACH = 0.5;
 
 // Sets the pace of a looped tank around the seam, and calms waves there so that a wake does not come
 // back around. The rest of the tank is left to the physics.
@@ -22,25 +24,18 @@ fn drive(velocity: vec3f, position: vec3f) -> vec3f {
   return mix(velocity, stream, falloff * params.streamStrength);
 }
 
-// Gives a floating solid the momentum it took from the water. This is what makes things float.
-fn react(index: u32, arm: vec3f, momentum: vec3f) {
-  let torque = cross(arm, momentum) / colliders[index].radius;
-  for (var axis = 0; axis < 3; axis++) {
-    atomicAdd(&reactions[index].force[axis], i32(round(momentum[axis] * REACTION_SCALE)));
-    atomicAdd(&reactions[index].torque[axis], i32(round(torque[axis] * REACTION_SCALE)));
-  }
-}
-
 // Free-slip solids: water can slide along or leave them, but not enter.
 fn collideWithSolids(velocity: vec3f, position: vec3f, mass: f32) -> vec3f {
   var result = velocity;
-  for (var i = 0u; i < MAX_COLLIDERS; i++) {
-    if (colliders[i].shape == SHAPE_NONE) {
+  for (var i = 0u; i < params.colliderCount; i++) {
+    // Loading a whole collider costs more than this, and most are far away.
+    if (colliders[i].shape == SHAPE_NONE ||
+      distance(position, colliders[i].center) > colliders[i].radius + CELL_REACH) {
       continue;
     }
     let collider = loadCollider(i);
     let surface = colliderSurface(collider, position);
-    if (surface.distance >= 0.0) {
+    if (surface.distance >= CELL_REACH) {
       continue;
     }
     let approach = dot(result - colliderVelocityAt(collider, position), surface.normal);
@@ -71,11 +66,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
 
-  let position = vec3f(cellAt(index)) + 0.5;
+  let cell = cellAt(index);
+  let position = vec3f(cell) + 0.5;
 
   var velocity = momentum / mass + params.gravity;
   velocity = drive(velocity, position);
-  velocity *= 1.0 - edgeDamping(position.xz);
+  velocity *= (1.0 - edgeDamping(position.xz)) * (1.0 - holdBack(cell));
   velocity = stir(velocity, position);
   velocity = collideWithSolids(velocity, position, mass);
   velocity *= min(1.0, MAX_SPEED / max(length(velocity), 1e-6));

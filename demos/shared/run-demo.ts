@@ -6,6 +6,7 @@ import {
   type WaterOptions,
 } from 'webgpu-water-physics';
 import { checkSpeed, isPhone, startingParticles } from './device-speed';
+import { hideLoadingOnceDrawn, showLoading } from './loading';
 import { Panel, type Settings } from './panel';
 import { showError } from './show-error';
 
@@ -40,6 +41,7 @@ export async function runDemo(demo: Demo): Promise<void> {
   const { detailArea } = demo;
 
   const start = async (settings: Settings) => {
+    showLoading();
     water?.destroy();
     water = null;
     water = await createWater(canvas, {
@@ -51,6 +53,7 @@ export async function runDemo(demo: Demo): Promise<void> {
     });
     applyLive(water, settings);
     demo.onStart?.(water);
+    hideLoadingOnceDrawn(water);
     panel.watch(water);
     if (isPicked) return;
     checkSpeed(water, settings.particles, (particles) => {

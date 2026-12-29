@@ -190,6 +190,45 @@ button {
   background: var(--ink);
 }
 
+/* Over the canvas until the first picture. It is in the HTML, so it is there before any script. */
+.loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  gap: 12px;
+  place-content: center;
+  justify-items: center;
+  margin: 0;
+  pointer-events: none;
+}
+
+.loading[hidden] {
+  display: none;
+}
+
+.loading::before {
+  width: 28px;
+  height: 28px;
+  content: '';
+  border: 3px solid rgb(29 35 38 / 0.18);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  /* Only a transform keeps moving while scripts are busy. */
+  animation: loading 0.9s linear infinite;
+}
+
+@keyframes loading {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading::before {
+    animation-duration: 4s;
+  }
+}
+
 .error {
   max-width: 36ch;
   margin: 40dvh auto 0;

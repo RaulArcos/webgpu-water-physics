@@ -93,15 +93,20 @@ water.colliders.push({
 
 Its `position` and `rotation` follow the simulation, so you can read them back.
 
-Set `force` and `torque` to push or turn it, for example with an engine. `demos/boat` uses them to let you drive.
+Give it a propeller and a rudder and it becomes a boat you can drive. Both push the real water, so there is a wash behind it, it cannot steer while it stands still, and it does nothing with its propeller in the air.
 
 ```ts
-const boat = water.colliders[0];
-boat.force = [110, 0, 0]; // newtons
-boat.torque = [0, 45, 0]; // newton metres, turns left
+const propeller = { position: [-0.35, -0.21, 0], radius: 0.1, thrust: 60 }; // metres and newtons
+const rudder = { position: [-0.5, -0.21, 0], normal: [0, 0, 1], area: 0.03 }; // m²
+Object.assign(water.colliders[0], { propellers: [propeller], fins: [rudder] });
+
+propeller.thrust = -30; // reverse
+rudder.normal = [-0.5, 0, 0.87]; // 30 degrees to the left
 ```
 
-Both stay on until you change them. Assign a new array each time instead of editing the old one.
+Both are drawn as well. Put the propeller low, just under the keel at the stern: a moving hull leaves a hollow behind it, and a propeller in there draws air. It also needs water below it, so give a boat a sea that is deeper than its propeller reaches. `demos/boat/machinery.ts` has a complete example.
+
+`force` and `torque` push or turn a solid directly, in newtons and newton metres. Assign a new array to change them.
 
 ### Flowing water
 
@@ -113,19 +118,36 @@ const water = await createWater(canvas, { stream: 1.6 }); // m/s, from left to r
 
 A collider without a `density` stays where you put it, so the water has to go around it.
 
+`visible: false` leaves a collider out of the picture. The water still feels it. `steady: true` carries a big ship by the shape of its hull, for shallow water where few particles fit under it. A `steady` ship does not tilt with its speed. With `keelGap` instead, the water flows through that many metres at the bottom of a boat, so that it does not push a shallow sea ahead of it, and still lifts and tilts the rest. That part still slides easily along the hull and hard across it. `hollow: true` makes a box an open container that keeps water out, or in.
+
+### Sand, dirt and other solids
+
+[webgpu-solids-physics](https://github.com/RaulArcos/webgpu-solids-physics) shares a tank with the water through the `extensions` option. Water soaks it, carries it away and is held back by it.
+
+```ts
+import { createSolidsLayer } from 'webgpu-solids-physics/water';
+
+const water = await createWater(canvas, {
+  fill: 0.3,
+  extensions: [createSolidsLayer({ fill: [{ material: 'sand', height: (x) => 0.2 + 0.2 * x }] })],
+});
+```
+
+You can write your own extension too. [`src/extension.ts`](src/extension.ts) describes what it gets and what it has to do.
+
 All options are documented in [`src/water.ts`](src/water.ts).
 
 ## Performance
 
 More particles means a finer grid, smaller waves and a slower simulation. Set the count with `particles`, or pick a `quality`. The demos have a slider for it, next to the frame rate and GPU name.
 
-GPU time per frame of the `boat-big` sea on a Radeon 780M, an integrated laptop GPU, at 1280 × 800 once the water has mixed:
+GPU time per frame of a sea with a boat on a Radeon 780M, an integrated laptop GPU, at 1280 × 800 and 60 frames per second:
 
 | Setup                                 | Particles | GPU time |
 | ------------------------------------- | --------- | -------- |
-| `quality`                             | 425,000   | 19 ms    |
-| `speed`                               | 425,000   | 10 ms    |
-| `speed`, particles only near the boat | 94,000    | 4 ms     |
+| `quality`                             | 345,000   | 13 ms    |
+| `speed`                               | 345,000   | 6 ms     |
+| `speed`, particles only near the boat | 86,000    | 3 ms     |
 
 ### Make it faster
 
@@ -172,6 +194,10 @@ water.onFrame(() => {
 
 All particles go into the area, so the same count gives finer water, or fewer give the same water. Waves and wakes carry on outside it and things still float there, but splashes and foam only start inside. Waves from the sea lift the detailed water without pushing it.
 
+### Deep water
+
+A shallow tank is cheap to simulate but looks like a pool. `appearance: { floorDepth: 0.9 }` draws 0.9 m of still water below it, down to a lower floor, for next to no cost. It is only drawn: solids still stop at the bottom of the tank, so use it for boats and other things that float.
+
 ### A sea without end
 
 Add `endless` and the walls are gone. The tank then travels along with the detail area, so you can go as far as you like at the same cost:
@@ -194,6 +220,8 @@ const water = await createWater(canvas, {
 - Move `water.detailCenter` like before. Positions of solids and of the camera keep counting from where you started.
 - `swell` are waves from far away. Assign `water.swell` to change them while it runs. They work in any sea with a `detailArea`. Like the waves of the sea, they lift the detailed water and what floats in it, but do not break.
 - Wakes fade out towards the edge of `tank`, and `appearance.haze` hides where the surface stops.
+- `horizon` is how far away the sea ends, in metres.
+- `seabed` puts land in it: the height of the bottom anywhere on the map. The water stays out of the land and its waves calm down behind it, but drawing the land is up to an extension.
 - There is room for 16 solids at a time, so add and remove them as you travel. `demos/free-roam` does that with its buoys.
 
 You can try every option in the demos, under Performance in the panel.

@@ -18,6 +18,20 @@ struct Column {
   // Average of the velocity along x and z.
   flowX: f32,
   flowZ: f32,
+  // What `height` was measured from, relative to the level of the sea. Particles cannot fill a slope or
+  // the room around a hull exactly, so at rest they stand a little higher or lower.
+  rest: f32,
+  // From 0 for water that nothing has disturbed to 1, see calm.wgsl.
+  unrest: f32,
+}
+
+// Cells of water below which there is no sea.
+const SHALLOWEST = 1.0;
+
+// How deep the water is between two cells with land at these heights, or 0 for none.
+fn depthOver(a: vec2f, b: vec2f) -> f32 {
+  let depth = params.waterDepth - max(a.x, b.x);
+  return select(0.0, depth, depth >= SHALLOWEST);
 }
 
 fn seaSize() -> vec2i {

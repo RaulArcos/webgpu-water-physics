@@ -1,10 +1,11 @@
+import type { Bindings } from '../gpu/pipeline';
 import type { FluidSimulation } from '../simulation/fluid-simulation';
 import { foamListWgsl } from '../simulation/foam';
 import { foamWgsl as foamStructWgsl } from '../simulation/layouts';
 import { createFoamLace } from './foam-lace';
 import { FrameLayout } from './layouts';
 import type { SeaInputs } from './particle-inputs';
-import { bindResources, createPassPipeline, drawPass } from './pipelines';
+import { bindResources, createPassPipeline, drawPass, type RenderPipeline } from './pipelines';
 import cameraRayWgsl from './shaders/camera-ray.wgsl?raw';
 import drawnPositionWgsl from './shaders/drawn-position.wgsl?raw';
 import foamWgsl from './shaders/foam.wgsl?raw';
@@ -19,7 +20,7 @@ export class FoamPass {
   readonly #device: GPUDevice;
   readonly #simulation: FluidSimulation;
   readonly #frameBuffer: GPUBuffer;
-  readonly #pipeline: GPURenderPipeline;
+  readonly #pipeline: RenderPipeline;
   readonly #lace: GPUTexture;
   readonly #sampler: GPUSampler;
   readonly #sea: SeaInputs;
@@ -58,7 +59,7 @@ export class FoamPass {
   }
 
   /** `surface` is the finished water surface, as distances from the camera. */
-  bind(surface: GPUTextureView): GPUBindGroup {
+  bind(surface: GPUTextureView): Bindings {
     return bindResources(this.#device, this.#pipeline, [
       { buffer: this.#frameBuffer },
       { buffer: this.#simulation.foam.buffer },
@@ -71,7 +72,7 @@ export class FoamPass {
     ]);
   }
 
-  render(encoder: GPUCommandEncoder, bindings: GPUBindGroup, target: GPUTextureView): void {
+  render(encoder: GPUCommandEncoder, bindings: Bindings, target: GPUTextureView): void {
     const { liveOnly, list, capacity } = this.#simulation.foam;
     const quads = liveOnly ? list : capacity;
     drawPass(encoder, { target }, { pipeline: this.#pipeline, bindings, quads });

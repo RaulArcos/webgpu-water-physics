@@ -1,8 +1,10 @@
 import { WaterError } from 'webgpu-water-physics';
+import { hideLoading } from './loading';
 
 /** Replaces the canvas with a plain explanation of what went wrong. */
 export function showError(error: unknown): void {
   console.error(error);
+  hideLoading();
   const message = document.createElement('p');
   message.className = 'error';
   message.textContent =

@@ -2,10 +2,9 @@ import { StructArray } from '../gpu/struct';
 import { angularVelocity, NO_ROTATION, type Quaternion } from '../math/quaternion';
 import { add, length, scale, subtract, type Vec3 } from '../math/vec3';
 import { colliderExtent, massProperties, shapeId, type Collider } from './collider';
-import { PARTICLES_PER_CELL, type SimulationConfig } from './config';
+import { forceScale, particleMass, type SimulationConfig } from './config';
 import { ColliderLayout, MAX_COLLIDERS } from './layouts';
 
-const WATER_DENSITY = 1000;
 const NONE: Vec3 = [0, 0, 0];
 
 interface Slot {
@@ -38,8 +37,8 @@ export class ColliderSet {
   #reading = false;
   /** How far the tank has moved from where it started, in metres. */
   #drift: Vec3 = NONE;
-  /** Goes up whenever a pose is set from here, so older readbacks can be ignored. */
-  #revision = 0;
+  /** Slots with a pose set from here since the last read began, which knows only the old one. */
+  readonly #changed = new Set<number>();
 
   constructor(device: GPUDevice, config: SimulationConfig) {
     this.#device = device;
@@ -61,6 +60,11 @@ export class ColliderSet {
   /** The collider in each slot, in the order the shaders see them. */
   get slots(): readonly (Collider | null)[] {
     return this.#slots.map((slot) => slot?.collider ?? null);
+  }
+
+  /** Up to the last slot in use. */
+  get count(): number {
+    return this.#slots.findLastIndex((slot) => slot !== null) + 1;
   }
 
   /** Call once per frame. `elapsed` is used to work out how fast each fixed collider moves. */
@@ -130,14 +134,14 @@ export class ColliderSet {
   finishRead(): void {
     if (this.#reading || !this.#slots.some((slot) => slot?.collider.density !== undefined)) return;
     this.#reading = true;
-    const revision = this.#revision;
     const drift = this.#drift;
+    this.#changed.clear();
     this.#readback.mapAsync(GPUMapMode.READ).then(
       () => {
         const data = new Float32Array(this.#readback.getMappedRange().slice(0));
         this.#readback.unmap();
         this.#reading = false;
-        if (revision === this.#revision) this.#applyPoses(data, drift);
+        this.#applyPoses(data, drift);
       },
       // Mapping only fails when the buffer or device is destroyed, and then nobody needs the data.
       () => undefined,
@@ -186,28 +190,22 @@ export class ColliderSet {
   }
 
   #solverForces({ force, torque }: Slot): { push: Vec3; twist: Vec3 } {
-    const { cellSize, timeStep } = this.#config;
-    const toPush = timeStep ** 2 / (this.#particleMass() * cellSize);
-    return { push: scale(force, toPush), twist: scale(torque, toPush / cellSize) };
-  }
-
-  /** The solver measures mass in particles. In kg. */
-  #particleMass(): number {
-    return (WATER_DENSITY * this.#config.cellSize ** 3) / PARTICLES_PER_CELL;
+    const toPush = forceScale(this.#config);
+    return { push: scale(force, toPush), twist: scale(torque, toPush / this.#config.cellSize) };
   }
 
   #upload(index: number, velocity: Vec3, spin: Vec3): void {
     const slot = this.#slots[index];
     if (!slot) return;
-    this.#revision++;
+    this.#changed.add(index);
 
     const { collider, rotation } = slot;
     const position = subtract(slot.position, [0, slot.lift, 0]);
     const { cellSize, timeStep, tankOrigin } = this.#config;
     const extent = scale(colliderExtent(collider), 1 / cellSize);
     const body = massProperties(collider);
-    const particleMass = this.#particleMass();
-    const inverse = (moment: number) => (particleMass * cellSize ** 2) / moment;
+    const unit = particleMass(this.#config);
+    const inverse = (moment: number) => (unit * cellSize ** 2) / moment;
 
     const data = new StructArray(ColliderLayout);
     data.set(0, {
@@ -216,8 +214,11 @@ export class ColliderSet {
       extent,
       radius: length(extent),
       velocity: scale(velocity, timeStep / cellSize),
-      inverseMass: body ? particleMass / body.mass : 0,
+      inverseMass: body ? unit / body.mass : 0,
       angularVelocity: scale(spin, timeStep),
+      steady: collider.steady && this.#config.sea ? 1 : 0,
+      keelGap:
+        collider.shape === 'boat' && this.#config.sea ? (collider.keelGap ?? 0) / cellSize : 0,
       rotation,
       inverseInertia: body ? body.inertia.map(inverse) : NONE,
       ...this.#solverForces(slot),
@@ -231,6 +232,7 @@ export class ColliderSet {
     const corner = add(this.#config.tankOrigin, drift);
     const { offsets, size } = ColliderLayout;
     this.#slots.forEach((slot, index) => {
+      if (this.#changed.has(index)) return;
       if (slot?.collider.density === undefined) return;
       // The user moved it while the read was on its way. The next update uploads that.
       if (slot.collider.position !== slot.position) return;

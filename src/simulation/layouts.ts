@@ -1,4 +1,5 @@
 import { defineStruct, loadFunction, storeFunction } from '../gpu/struct';
+import { BUCKET_PROFILE } from './collider';
 
 /**
  * Inside the solver, lengths are measured in grid cells and time in substeps. That makes the cell
@@ -48,6 +49,16 @@ export const SimulationParams = defineStruct('SimulationParams', {
   /** 1 for each side of the window that has sea behind it, or 0 for a wall: -x, -z, +x, +z. */
   openSides: 'vec4f',
   previousOpenSides: 'vec4f',
+  /**
+   * The window as it is drawn. It follows the point in the middle without steps, and is smaller by
+   * `drawnInset` cells on each side so that it never leaves the real one.
+   */
+  drawnOrigin: 'vec2f',
+  drawnInset: 'f32',
+  /** 1 in the first step after water was poured in: what is inside of a solid has to go. */
+  isFresh: 'u32',
+  /** How much faster than usual water has to be to foam. */
+  foamSpeed: 'f32',
   /** Depth of the same water if it were not squashed at all. */
   unsquashedDepth: 'f32',
   /** The sideways part of gravity, which moves the sea. */
@@ -59,6 +70,15 @@ export const SimulationParams = defineStruct('SimulationParams', {
   /** Where the lowest cell of the tank is stored in the grid and in the sea, which both wrap around. */
   gridOffset: 'vec3u',
   seaOffset: 'vec2u',
+  /** 1 if there can be land in the sea, see seabed.ts. */
+  hasSeabed: 'u32',
+  /** Corner of the tank in the picture of the seabed, and how much of it a cell covers. In pixels. */
+  seabedCorner: 'vec2f',
+  seabedScale: 'f32',
+  /** Slots to look at. The ones from here on are empty. */
+  colliderCount: 'u32',
+  /** Propellers and fins, see machinery.ts. */
+  machineCount: 'u32',
 });
 
 /** One of the waves of `packSwells`. */
@@ -100,6 +120,10 @@ export const ColliderLayout = defineStruct('Collider', {
   inverseMass: 'f32',
   /** Radians per substep. */
   angularVelocity: 'vec3f',
+  /** 1 if the shape of its hull carries it and not the particles, else 0. */
+  steady: 'f32',
+  /** Height above its lowest point from which the water feels it. */
+  keelGap: 'f32',
   rotation: 'vec4f',
   /** Around the solid's own axes. */
   inverseInertia: 'vec3f',
@@ -110,6 +134,8 @@ export const ColliderLayout = defineStruct('Collider', {
   lift: 'vec3f',
   /** Change of `lift` per substep. */
   rise: 'vec3f',
+  /** 1 while it floats in water that nothing has disturbed, where its hull carries it as at sea. */
+  stillness: 'f32',
 });
 
 export const MAX_COLLIDERS = 16;
@@ -120,9 +146,11 @@ export const MAX_COLLIDERS = 16;
  */
 export const foamWgsl = FoamLayout.wgsl + loadFunction(FoamLayout, 'foam');
 export const storeFoamWgsl = storeFunction(FoamLayout, 'foam');
+const profileWgsl = BUCKET_PROFILE.map(([x, y]) => `vec2f(${x}, ${y})`).join(', ');
 export const colliderStructWgsl =
   ColliderLayout.wgsl +
   loadFunction(ColliderLayout, 'colliders') +
-  `const MAX_COLLIDERS = ${MAX_COLLIDERS};\n`;
+  `const MAX_COLLIDERS = ${MAX_COLLIDERS};\n` +
+  `var<private> BUCKET_PROFILE: array<vec2f, ${BUCKET_PROFILE.length}> = array(${profileWgsl});\n`;
 export const swellStructWgsl = `${SwellLayout.wgsl}const MAX_SWELLS = ${MAX_SWELLS}u;\n`;
 export const storeColliderWgsl = storeFunction(ColliderLayout, 'colliders');

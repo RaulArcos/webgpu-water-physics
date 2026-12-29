@@ -19,6 +19,16 @@ fn drawnPosition(position: vec3f, velocity: vec3f) -> vec3f {
   return world;
 }
 
+// Whether a particle is in water that is drawn as sea, below its surface. Nobody would see it.
+fn isUnderSea(position: vec3f) -> bool {
+  let depth = frame.seaDepth / frame.cellSize;
+  if (depth == 0.0 || position.y > depth + 1.0) {
+    return false;
+  }
+  let uv = position.xz * frame.cellSize / (frame.tankMax.xz - frame.tankMin.xz);
+  return textureSampleLevel(seaMap, seaSampler, uv, 0.0).a == 0.0;
+}
+
 // Cells by which particles sink at the very edge of the window.
 const SINK = 1.5;
 

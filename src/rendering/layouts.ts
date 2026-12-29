@@ -35,13 +35,21 @@ export const FrameLayout = defineStruct('Frame', {
   /** The part of the floor that has particles, along x and z. */
   windowMin: 'vec2f',
   windowMax: 'vec2f',
-  /** Where the walls and the floor end. Far beyond the tank if the sea is endless. */
+  /**
+   * Where the walls and the floor end. Far beyond the tank if the sea is endless, and below it if there
+   * is still water under the simulated water.
+   */
   boundsMin: 'vec3f',
   boundsMax: 'vec3f',
   /** Cells that the tank has moved, so that patterns can stay in place. */
   driftCells: 'vec2i',
+  /** Corner of the tank in the picture of the seabed, and how much of it a cell covers. In pixels. */
+  seabedCorner: 'vec2f',
+  seabedScale: 'f32',
   /** Metres at which things fade into the background, or 0 for never. */
   haze: 'f32',
   /** Whether the background is the sky. */
   showsSky: 'u32',
+  /** Propellers and fins to draw. */
+  machineCount: 'u32',
 });

@@ -5,6 +5,8 @@
 @group(0) @binding(1) var seaMap: texture_2d<f32>;
 @group(0) @binding(2) var seaSampler: sampler;
 @group(0) @binding(3) var<uniform> swells: array<SwellWave, MAX_SWELLS>;
+@group(0) @binding(4) var seabed: texture_2d<f32>;
+@group(0) @binding(5) var<storage, read> colliders: array<Collider, MAX_COLLIDERS>;
 
 // 1 to look straight down, for the caustics.
 override fromAbove = false;
@@ -12,35 +14,19 @@ override outerRings = 0;
 // Cells that all rings together cover.
 override outerReach = 0.0;
 
-// The surface of the particles is never quite smooth. Without the same grain, the sea would look like
-// glass next to it. In cells.
-const GRAIN = 0.12;
-// Metres from the particles at which it has faded. Far away it would only flicker.
-const GRAIN_REACH = 5.0;
-
-fn grain(corner: vec2i) -> f32 {
-  let point = vec2u(corner + frame.driftCells);
-  let hash = (point.x * 1664525u + 1013904223u) ^ (point.y * 22695477u + 1u);
-  let mixed = (hash ^ (hash >> 15u)) * 747796405u;
-  return GRAIN * (f32(mixed >> 16u) / 65535.0 - 0.5);
-}
-
 // The sea starts below the surface of the particles and comes up through it, while they dive under it on
-// the way out. Both are uneven, so nobody can tell where one ends. In cells.
+// the way out. In cells.
 const DIVE = 1.5;
 // Share of the particles from which there is no sea.
 const ONLY_PARTICLES = 0.98;
-
-// From 1 next to the particles to 0 far away from them.
-fn nearParticles(point: vec2f) -> f32 {
-  let outside = point - clamp(point, frame.windowMin, frame.windowMax);
-  return max(1.0 - length(outside) / GRAIN_REACH, 0.0);
-}
 
 struct SeaVertex {
   @builtin(position) clip: vec4f,
   // Distance from the camera, or height above the floor from above.
   @location(0) value: f32,
+  // In pixels of the picture of the seabed.
+  @location(1) place: vec2f,
+  @location(2) world: vec3f,
 }
 
 // Which corner of the grid this vertex is at, and whether it is at the bottom of a side.
@@ -92,7 +78,7 @@ fn vertexMain(
   let last = vec2i(size) - 1;
   if (textureLoad(seaMap, clamp(corner.cell, vec2i(0), last), 0).a > ONLY_PARTICLES) {
     // Outside the view, so nothing is drawn.
-    return SeaVertex(vec4f(2.0, 2.0, 2.0, 1.0), 0.0);
+    return SeaVertex(vec4f(2.0, 2.0, 2.0, 1.0), 0.0, vec2f(0.0), vec3f(0.0));
   }
 
   let uv = vec2f(corner.point) / vec2f(size);
@@ -102,26 +88,52 @@ fn vertexMain(
   // Height and its change per substep. Out there, nothing is left but the swell.
   let here = textureSampleLevel(seaMap, seaSampler, uv, 0.0);
   var sea = here.gb;
+  let place = position * frame.seabedScale + frame.seabedCorner;
   if (any(beyond != vec2f(0.0))) {
-    sea = swellAt(position);
+    sea = seabedAt(seabed, place).y * swellAt(position);
   }
   // From the corner and not from the quad, so that neighbours meet.
   let xz = frame.tankMin.xz + position * frame.cellSize;
-  let roughness = grain(corner.point) * nearParticles(xz);
   let dive = DIVE * smoothstep(0.5, 1.0, here.a);
-  let waves = sea.x + sea.y * frame.ahead + roughness + SURFACE_OFFSET - dive;
+  let waves = sea.x + sea.y * frame.ahead + SURFACE_OFFSET - dive;
   let height = frame.seaDepth + waves * frame.cellSize;
   if (fromAbove) {
     // Higher water is nearer, like for particles.
     let depth = clamp(1.0 - height / (frame.tankMax.y - frame.tankMin.y), 0.0, 1.0);
-    return SeaVertex(vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0), height);
+    return SeaVertex(vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0), height, place, vec3f(0.0));
   }
   let y = frame.tankMin.y + select(height, 0.0, corner.isBottom);
-  let view = frame.view * vec4f(xz.x, y, xz.y, 1.0);
-  return SeaVertex(frame.projection * view, -view.z);
+  let world = vec3f(xz.x, y, xz.y);
+  let view = frame.view * vec4f(world, 1.0);
+  return SeaVertex(frame.projection * view, -view.z, place, world);
+}
+
+// Metres above the sea at which land is surely dry. Hollows can be drawn there that go down below it.
+const DRY = 0.5;
+
+// The sea is one sheet, but an open hold keeps it out.
+fn isInHold(world: vec3f) -> bool {
+  let point = (world - frame.tankMin) / frame.cellSize;
+  for (var i = 0u; i < MAX_COLLIDERS; i++) {
+    if (colliders[i].shape != SHAPE_CONTAINER ||
+      distance(point, colliders[i].center) > colliders[i].radius) {
+      continue;
+    }
+    let local = unrotate(colliders[i].rotation, point - colliders[i].center);
+    if (all(abs(local) < colliders[i].extent)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 @fragment
 fn fragmentMain(in: SeaVertex) -> @location(0) f32 {
+  if (seabedAt(seabed, in.place).x > frame.seaDepth + DRY) {
+    discard;
+  }
+  if (!fromAbove && isInHold(in.world)) {
+    discard;
+  }
   return in.value;
 }

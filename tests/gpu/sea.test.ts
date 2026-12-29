@@ -139,7 +139,7 @@ describe.skipIf(!device)('a sea around the particles', () => {
     await run(simulation, 5);
     await syncColliders(simulation);
     // Half as dense as water, so half of it is under water.
-    expect(Math.abs(ball.position[1] - simulation.waterDepth)).toBeLessThan(0.06);
+    expect(Math.abs(ball.position[1] - simulation.waterDepth)).toBeLessThan(0.03);
     expect(Math.abs(ball.position[0] - x)).toBeLessThan(0.35);
   });
 });

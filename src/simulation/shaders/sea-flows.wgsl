@@ -4,6 +4,7 @@
 @group(0) @binding(1) var<storage, read> columns: array<Column>;
 @group(0) @binding(2) var<storage, read> heights: array<SeaHeight>;
 @group(0) @binding(3) var<storage, read_write> flows: array<vec2f>;
+@group(0) @binding(4) var<storage, read> beds: array<vec2f>;
 
 // Smooths short waves, in cells² per substep.
 const SMOOTHING = 0.005;
@@ -45,6 +46,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let middle = vec3f(f32(cell.x) + 0.5, params.waterDepth, f32(cell.y) + 0.5);
   let stirred = stir(vec3f(flow.x, 0.0, flow.y), middle).xz;
   flow = mix(stirred, flow, cellShare(cell, params.windowOrigin, params.openSides));
+  // Nor onto land.
+  let bed = beds[id.x];
+  flow *= vec2f(
+    f32(depthOver(bed, beds[seaIndex(west)]) > 0.0),
+    f32(depthOver(bed, beds[seaIndex(north)]) > 0.0),
+  );
   // Nothing flows through the walls of the tank.
   flows[id.x] = select(flow, vec2f(0.0), cell == vec2i(0));
 }

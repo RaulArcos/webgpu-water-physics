@@ -1,7 +1,7 @@
 // Lists the particles that can be seen: those without full cells all around them.
 
 @group(0) @binding(0) var<uniform> params: SimulationParams;
-@group(0) @binding(1) var<storage, read> particles: array<StoredParticle>;
+@group(0) @binding(1) var<storage, read> particles: array<ParticleRow>;
 @group(0) @binding(2) var<storage, read> grid: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> surface: SurfaceList;
 
@@ -22,7 +22,7 @@ fn isFull(cell: vec3i) -> bool {
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= params.particleCount) {
+  if (id.x >= params.particleCount || isParked(id.x)) {
     return;
   }
   let cell = vec3i(particlePosition(id.x));

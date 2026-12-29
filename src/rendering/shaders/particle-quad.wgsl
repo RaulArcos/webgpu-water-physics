@@ -22,6 +22,9 @@ fn vertexMain(
   @builtin(instance_index) instance: u32,
 ) -> QuadVertex {
   let index = drawnParticle(instance);
+  if (isParked(index) || isUnderSea(particlePosition(index))) {
+    return QuadVertex(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), vec3f(0.0), 0.0);
+  }
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   let world = drawnWaterPosition(particlePosition(index), particleVelocity(index));
   let center = (frame.view * vec4f(world, 1.0)).xyz;

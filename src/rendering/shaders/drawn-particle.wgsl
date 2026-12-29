@@ -4,7 +4,7 @@ struct SurfaceList {
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var<storage, read> particles: array<StoredParticle>;
+@group(0) @binding(1) var<storage, read> particles: array<ParticleRow>;
 @group(0) @binding(2) var<storage, read> surfaceList: SurfaceList;
 @group(0) @binding(3) var seaMap: texture_2d<f32>;
 @group(0) @binding(4) var seaSampler: sampler;

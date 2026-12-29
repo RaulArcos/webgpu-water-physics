@@ -5,10 +5,11 @@
 @group(0) @binding(1) var<storage, read> columns: array<Column>;
 @group(0) @binding(2) var<storage, read_write> heights: array<SeaHeight>;
 @group(0) @binding(3) var<storage, read_write> flows: array<vec2f>;
+@group(0) @binding(4) var<storage, read> beds: array<vec2f>;
 
 // Height and flow that change hands in a cell.
 fn takenOver(cell: vec2i) -> vec3f {
-  if (!isInWindow(cell, params.previousOrigin)) {
+  if (!isInWindow(cell, params.previousOrigin) || depthOver(beds[seaIndex(cell)], vec2f(0.0)) == 0.0) {
     return vec3f(0.0);
   }
   let column = columnAt(cell, params.previousOrigin);

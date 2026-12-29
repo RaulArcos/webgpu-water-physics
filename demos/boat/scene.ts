@@ -29,6 +29,8 @@ export interface BoatScene {
 const MAX_SPACING = 0.07;
 /** Metres between a buoy and the walls. */
 const BUOY_CLEARANCE = 0.5;
+/** Metres of still water below the simulated water, so that it looks like a sea and not like a pool. */
+const STILL_WATER = 0.9;
 /** Zoom that still shows most of a sea that had to shrink. */
 const SMALL_SEA_ZOOM = 1.5;
 
@@ -53,6 +55,7 @@ export async function runBoatScene(scene: BoatScene): Promise<void> {
       return {
         tank: { width: width * size, height, depth: depth * size },
         fill: waterDepth / height,
+        appearance: { floorDepth: STILL_WATER },
         ...(detailArea && {
           detailArea: { width: detailWidth * share, depth: detailDepth * share },
         }),
@@ -78,7 +81,7 @@ export async function runBoatScene(scene: BoatScene): Promise<void> {
       water.colliders.push(...buoys);
 
       water.onFrame((elapsed) => {
-        captain.update(elapsed);
+        captain.update();
         waves.update(water, elapsed);
         buoys.forEach((buoy, i) => holdBuoy(buoy, anchors[i]!, captain.boat));
         if (scene.followBoat) captain.follow(water, elapsed);

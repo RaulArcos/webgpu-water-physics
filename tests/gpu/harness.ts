@@ -1,9 +1,14 @@
 import { create, globals } from 'webgpu';
 import { createRandom } from '../../src/math/random';
-import type { Vec3 } from '../../src/math/vec3';
-import { createSimulationConfig, type SimulationOptions } from '../../src/simulation/config';
+import { length, scale, type Vec3 } from '../../src/math/vec3';
+import {
+  createSimulationConfig,
+  PARTICLES_PER_CELL,
+  type SimulationOptions,
+} from '../../src/simulation/config';
 import { FluidSimulation, type SolverOptions } from '../../src/simulation/fluid-simulation';
 import { FoamLayout } from '../../src/simulation/layouts';
+import { particleBytes } from '../../src/simulation/particle-format';
 import { fillBox } from '../../src/simulation/seeding';
 
 Object.assign(globalThis, globals);
@@ -26,6 +31,7 @@ export interface ParticleSnapshot {
   /** World positions in metres. */
   readonly positions: [number, number, number][];
   /** m/s */
+  readonly velocities: Vec3[];
   readonly speeds: number[];
   /** 1 is undisturbed water. */
   readonly relativeDensity: number[];
@@ -71,25 +77,30 @@ export async function run(simulation: FluidSimulation, seconds: number): Promise
 
 export async function readParticles(simulation: FluidSimulation): Promise<ParticleSnapshot> {
   const { particleCount, particleBuffer, config, format, drift } = simulation;
-  const size = particleCount * format.size;
-  const data = await readBuffer(simulation.device, particleBuffer, size);
-
-  const { offsets, size: stride, density } = format;
-  const at = (i: number, offset: number) => data[(i * stride + offset) / 4] ?? NaN;
-  const halves = new Float16Array(data.buffer);
-  const densityOf = (i: number) =>
-    density.atRest === 0x4400 ? halves[(i * stride + density.offset) / 2]! : at(i, density.offset);
-  const { tankOrigin, cellSize, timeStep } = config;
-  const snapshot: ParticleSnapshot = { positions: [], speeds: [], relativeDensity: [], ids: [] };
+  const data = await readBuffer(simulation.device, particleBuffer, particleBytes(format));
   const words = new Uint32Array(data.buffer);
+  const { tankOrigin, cellSize, timeStep } = config;
+  const snapshot: ParticleSnapshot = {
+    positions: [],
+    speeds: [],
+    velocities: [],
+    relativeDensity: [],
+    ids: [],
+  };
   for (let i = 0; i < particleCount; i++) {
+    const place = 4 * i;
+    const motion = 4 * (format.capacity + i);
     const world = (axis: 0 | 1 | 2) =>
-      at(i, offsets.position + axis * 4) * cellSize + tankOrigin[axis] + drift[axis];
+      data[place + axis]! * cellSize + tankOrigin[axis] + drift[axis];
     snapshot.positions.push([world(0), world(1), world(2)]);
-    const v = [0, 4, 8].map((o) => at(i, offsets.velocity + o));
-    snapshot.speeds.push((Math.hypot(...v) * cellSize) / timeStep);
-    snapshot.ids.push(words[(i * stride + offsets.id) / 4]!);
-    snapshot.relativeDensity.push(densityOf(i) / 4);
+    const velocity = scale(
+      [data[motion]!, data[motion + 1]!, data[motion + 2]!],
+      cellSize / timeStep,
+    );
+    snapshot.velocities.push(velocity);
+    snapshot.speeds.push(length(velocity));
+    snapshot.ids.push(words[motion + 3]!);
+    snapshot.relativeDensity.push(format.readDensity(words[place + 3]!) / PARTICLES_PER_CELL);
   }
   return snapshot;
 }

@@ -47,6 +47,20 @@ fn worldCollider(index: u32) -> Collider {
   return collider;
 }
 
+// Whether a ray may hit a collider. Quick, because most rays miss most of them.
+fn mayHit(index: u32, origin: vec3f, direction: vec3f) -> bool {
+  if (colliders[index].shape == SHAPE_NONE || colliderColors[index].a > 0.0) {
+    return false;
+  }
+  let center = colliders[index].center * frame.cellSize + frame.tankMin;
+  // Enough for the mast, for waves and for movement since the last substep.
+  let reach = 2.0 * colliders[index].radius * frame.cellSize + abs(colliders[index].lift.x) * frame.cellSize;
+  let offset = center - origin;
+  let along = max(dot(offset, direction), 0.0);
+  let miss = offset - direction * along;
+  return dot(miss, miss) < reach * reach;
+}
+
 // Distance to a collider's surface, or NO_HIT.
 fn intersectCollider(collider: Collider, origin: vec3f, direction: vec3f) -> f32 {
   let offset = origin - collider.center;
@@ -71,7 +85,8 @@ fn intersectCollider(collider: Collider, origin: vec3f, direction: vec3f) -> f32
   if (hit.near >= hit.far || hit.far <= 0.0) {
     return NO_HIT;
   }
-  if (collider.shape == SHAPE_BOX) {
+  if (!isBoat(collider.shape)) {
+    // Containers and buckets are drawn as the box around them.
     return select(NO_HIT, hit.near, hit.near > 0.0);
   }
   return marchBoat(
@@ -85,8 +100,12 @@ fn intersectCollider(collider: Collider, origin: vec3f, direction: vec3f) -> f32
 }
 
 fn colliderNormal(collider: Collider, point: vec3f) -> vec3f {
-  if (!isBoat(collider.shape)) {
+  if (collider.shape == SHAPE_SPHERE) {
     return colliderSurface(collider, point).normal;
+  }
+  if (!isBoat(collider.shape)) {
+    let place = unrotate(collider.rotation, point - collider.center);
+    return rotate(collider.rotation, boxSurface(place, collider.extent).normal);
   }
   let local = unrotate(collider.rotation, point - collider.center);
   return rotate(collider.rotation, boatNormal(collider.shape, local, collider.extent));
@@ -101,8 +120,14 @@ fn colliderMaterial(index: u32, collider: Collider, point: vec3f) -> Material {
   return boatMaterial(collider.shape, local, collider.extent, color);
 }
 
-fn shadeCollider(material: Material, point: vec3f, normal: vec3f, direction: vec3f) -> vec4f {
-  let diffuse = shadeSolid(material.albedo, point, normal, SUN_COLOR);
+fn shadeMaterial(
+  material: Material,
+  point: vec3f,
+  normal: vec3f,
+  direction: vec3f,
+  sunColor: vec3f,
+) -> vec4f {
+  let diffuse = shadeSolid(material.albedo, point, normal, sunColor);
   if (material.gloss == 0.0) {
     return diffuse;
   }
@@ -115,7 +140,7 @@ fn sunlight(point: vec3f, normal: vec3f) -> f32 {
   let sun = normalize(SUN_DIRECTION);
   let origin = point + normal * frame.cellSize * 0.05;
   for (var i = 0u; i < MAX_COLLIDERS; i++) {
-    if (intersectCollider(worldCollider(i), origin, sun) < NO_HIT) {
+    if (mayHit(i, origin, sun) && intersectCollider(worldCollider(i), origin, sun) < NO_HIT) {
       return 0.0;
     }
   }
@@ -133,9 +158,10 @@ fn sunThroughWater(point: vec3f) -> vec3f {
   let above = textureSampleLevel(caustics, linearSampler, (point.xz - frame.tankMin.xz) / size, 0.0);
   // The sun is not overhead: step back along the refracted ray to where this light came in.
   let ray = refract(-normalize(SUN_DIRECTION), vec3f(0.0, 1.0, 0.0), 1.0 / 1.333);
-  let entry = point.xz - ray.xz / -ray.y * above.g;
+  let stillDepth = -frame.boundsMin.y;
+  let entry = point.xz - ray.xz / -ray.y * (above.g + stillDepth);
   let light = textureSampleLevel(caustics, linearSampler, (entry - frame.tankMin.xz) / size, 0.0);
-  return SUN_COLOR * light.r * exp(-frame.absorption * light.g);
+  return SUN_COLOR * light.r * exp(-frame.absorption * (light.g + stillDepth));
 }
 
 // Darkens the joints between tiles, fading them out before they get thinner than a pixel.
@@ -152,21 +178,25 @@ fn tileShade(point: vec2f, rayLength: f32) -> f32 {
 // `travelled` is how far the light already went before `origin`.
 fn traceScene(origin: vec3f, direction: vec3f, travelled: f32) -> SceneHit {
   var result = SceneHit(NO_HIT, vec4f(0.0));
+  // What was hit. Shading once, after the search, keeps the shadow loop out of the others. Some
+  // compilers unroll both and take half a minute.
+  var material = Material(vec3f(0.0), 0.0);
+  var normal = vec3f(0.0);
+  var sunColor = SUN_COLOR;
 
   if (frame.floorThickness > 0.0) {
-    let low = vec3f(frame.boundsMin.x, -frame.floorThickness, frame.boundsMin.z);
-    let high = vec3f(frame.boundsMax.x, 0.0, frame.boundsMax.z);
+    let low = frame.boundsMin - vec3f(0.0, frame.floorThickness, 0.0);
+    let high = vec3f(frame.boundsMax.x, frame.boundsMin.y, frame.boundsMax.z);
     let hit = intersectBox(origin, direction, low, high);
     if (hit.near < hit.far && hit.far > 0.0) {
       result.distance = max(hit.near, 0.0);
-      let point = origin + direction * result.distance;
-      var albedo = frame.floorColor;
-      var sunColor = SUN_COLOR;
+      material.albedo = frame.floorColor;
+      normal = hit.normal;
       if (hit.normal.y > 0.5) {
-        albedo *= tileShade(point.xz - frame.tankMin.xz, travelled + result.distance);
+        let point = origin + direction * result.distance;
+        material.albedo *= tileShade(point.xz - frame.tankMin.xz, travelled + result.distance);
         sunColor = sunThroughWater(point);
       }
-      result.color = shadeSolid(albedo, point, hit.normal, sunColor);
     }
   }
 
@@ -178,23 +208,39 @@ fn traceScene(origin: vec3f, direction: vec3f, travelled: f32) -> SceneHit {
     vec3f(frame.boundsMax.x, NO_HIT, frame.boundsMax.z),
   );
   let start = max(tank.near, 0.0);
-  if (tank.far <= start) {
-    return result;
-  }
   let entry = origin + direction * start;
-  for (var i = 0u; i < MAX_COLLIDERS; i++) {
-    let collider = worldCollider(i);
-    if (collider.shape == SHAPE_NONE) {
+  var nearest: u32 = MAX_COLLIDERS;
+  var isFlat = false;
+  for (var i = 0u; i < select(0u, MAX_COLLIDERS, tank.far > start); i++) {
+    if (!mayHit(i, origin, direction)) {
       continue;
     }
+    let collider = worldCollider(i);
     let isCut = tank.near > 0.0 && colliderSurface(collider, entry).distance < 0.0;
     let distance = select(intersectCollider(collider, origin, direction), start, isCut);
     if (distance >= start && distance <= tank.far && distance < result.distance) {
-      let point = origin + direction * distance;
-      let normal = select(colliderNormal(collider, point), tank.normal, isCut);
-      let material = colliderMaterial(i, collider, point);
-      result = SceneHit(distance, shadeCollider(material, point, normal, direction));
+      result.distance = distance;
+      nearest = i;
+      isFlat = isCut;
     }
+    let machine = intersectMachines(i, collider, origin, direction, min(result.distance, tank.far));
+    if (machine.distance < NO_HIT && machine.distance >= start) {
+      result.distance = machine.distance;
+      nearest = MAX_COLLIDERS;
+      material = machine.material;
+      normal = machine.normal;
+      sunColor = SUN_COLOR;
+    }
+  }
+  let point = origin + direction * result.distance;
+  if (nearest < MAX_COLLIDERS) {
+    let collider = worldCollider(nearest);
+    normal = select(colliderNormal(collider, point), tank.normal, isFlat);
+    material = colliderMaterial(nearest, collider, point);
+    sunColor = SUN_COLOR;
+  }
+  if (result.distance < NO_HIT) {
+    result.color = shadeMaterial(material, point, normal, direction, sunColor);
   }
   return result;
 }

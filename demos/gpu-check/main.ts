@@ -6,6 +6,7 @@ import type { BoatCollider } from '../../src/simulation/collider';
 import { createSimulationConfig } from '../../src/simulation/config';
 import { FluidSimulation } from '../../src/simulation/fluid-simulation';
 import { FoamLayout } from '../../src/simulation/layouts';
+import { particleBytes } from '../../src/simulation/particle-format';
 import { fillBox } from '../../src/simulation/seeding';
 import { resolvePerformance, type PerformancePreset } from '../../src/performance';
 import { createRandom } from '../../src/math/random';
@@ -35,16 +36,15 @@ async function read(device: GPUDevice, buffer: GPUBuffer, size: number): Promise
 
 /** Averages over all particles. Not a number means that the solver blew up. */
 async function describe({ device, config, ...simulation }: Snapshot): Promise<string> {
-  const { size, offsets } = simulation.format;
-  const data = await read(device, simulation.particleBuffer, simulation.particleCount * size);
+  const { format, particleBuffer, particleCount: count } = simulation;
+  const data = await read(device, particleBuffer, particleBytes(format));
   let height = 0;
   let speed = 0;
-  for (let i = 0; i < data.length; i += size / 4) {
-    const velocity = i + offsets.velocity / 4;
-    height += data[i + offsets.position / 4 + 1]!;
+  for (let i = 0; i < count; i++) {
+    const velocity = 4 * (format.capacity + i);
+    height += data[4 * i + 1]!;
     speed += Math.hypot(data[velocity]!, data[velocity + 1]!, data[velocity + 2]!);
   }
-  const count = simulation.particleCount;
   return [
     `height ${((height / count) * config.cellSize).toFixed(4)} m`,
     `speed ${((speed / count) * (config.cellSize / config.timeStep)).toFixed(3)} m/s`,

@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildOnGpu } from '../../src/gpu/device';
-import { resolveAppearance } from '../../src/rendering/appearance';
+import { resolveAppearance, type AppearanceOptions } from '../../src/rendering/appearance';
 import { OrbitCamera } from '../../src/rendering/orbit-camera';
 import { WaterRenderer, type RenderPerformance } from '../../src/rendering/water-renderer';
+import type { Collider } from '../../src/simulation/collider';
 import type { SimulationOptions } from '../../src/simulation/config';
 import type { SolverOptions } from '../../src/simulation/fluid-simulation';
 import { createSimulation, device, pour, readBuffer } from './harness';
@@ -15,10 +16,21 @@ interface Setup {
   solver?: SolverOptions;
   render?: Partial<RenderPerformance>;
   skipHidden?: boolean;
+  boat?: Collider;
+  appearance?: AppearanceOptions;
 }
 
-/** The middle of the image after a few frames, as [red, green, blue]. */
-async function drawPool({ config, solver, render, skipHidden = false }: Setup): Promise<number[]> {
+const BOAT: Collider = { shape: 'boat', position: [0, 0.4, 0], size: [0.3, 0.1, 0.1] };
+
+/** The pixels after a few frames, as red, green, blue and alpha. */
+async function drawImage({
+  config,
+  solver,
+  render,
+  skipHidden = false,
+  boat = BOAT,
+  appearance: look,
+}: Setup): Promise<Uint8Array> {
   const output = device!.createTexture({
     size: [SIZE, SIZE],
     format: 'rgba8unorm',
@@ -27,7 +39,7 @@ async function drawPool({ config, solver, render, skipHidden = false }: Setup): 
   const context = { getCurrentTexture: () => output } as unknown as GPUCanvasContext;
   const simulation = createSimulation({ cells: 10_000, ...config }, solver);
   const { tank, tankOrigin } = simulation.config;
-  const appearance = resolveAppearance({ background: '#fff' }, tank.height);
+  const appearance = resolveAppearance({ background: '#fff', ...look }, tank.height);
   const { min, max } = simulation.coveredArea;
   pour(simulation, min, [max[0], 0.4, max[2]]);
   simulation.findsSurface = skipHidden;
@@ -38,7 +50,7 @@ async function drawPool({ config, solver, render, skipHidden = false }: Setup): 
     const renderer = new WaterRenderer(context, 'rgba8unorm', simulation, appearance, performance);
     const corner = [tank.width / 2, tank.height, tank.depth / 2] as const;
     const camera = new OrbitCamera(tankOrigin, corner, { elevation: 40 });
-    simulation.setColliders([{ shape: 'boat', position: [0, 0.4, 0], size: [0.3, 0.1, 0.1] }], 0);
+    simulation.setColliders([boat], 0);
     const pixels = device!.createBuffer({
       size: SIZE * SIZE * 4,
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
@@ -58,6 +70,12 @@ async function drawPool({ config, solver, render, skipHidden = false }: Setup): 
   });
   const data = new Uint8Array((await readBuffer(device!, pixels)).buffer);
   simulation.destroy();
+  return data;
+}
+
+/** The middle of the image as [red, green, blue]. */
+async function drawPool(setup: Setup): Promise<number[]> {
+  const data = await drawImage(setup);
   // A patch of open water between the boat and the front wall.
   const sum = [0, 0, 0];
   for (let y = 74; y < 82; y++) {
@@ -85,6 +103,35 @@ describe.skipIf(!device)('WaterRenderer', () => {
     // Water, and not the white background.
     expect(expected[0]).toBeLessThan(200);
     actual.forEach((value, i) => expect(Math.abs(value - expected[i]!)).toBeLessThan(6));
+  });
+
+  it('draws still water down to a deeper floor', async () => {
+    // Wide enough to look down at the floor, and not out through the back.
+    const config = { tank: { width: 2, height: 1, depth: 2 }, cells: 30_000 };
+    const shallow = await drawPool({ config });
+    const deep = await drawPool({ config, appearance: { floorDepth: 0.4 } });
+    // Red is what water takes away first.
+    expect(deep[0]).toBeLessThan(shallow[0]! - 10);
+    expect(deep[2]).toBeGreaterThan(deep[0]!);
+  });
+
+  it('draws the propeller and rudder of a boat', async () => {
+    const boat: Collider = { ...BOAT, position: [0, 0.7, 0], density: 400 };
+    const bare = await drawImage({ boat });
+    const equipped = await drawImage({
+      boat: {
+        ...boat,
+        propellers: [{ position: [-0.25, 0, 0], radius: 0.06, thrust: 0 }],
+        fins: [{ position: [0.3, 0, 0], normal: [0, 0, 1], area: 0.01 }],
+      },
+    });
+    // One is behind the boat and the other in front of it.
+    const changed = [0, 0];
+    for (let i = 0; i < bare.length; i += 4) {
+      if (Math.abs(bare[i]! - equipped[i]!) < 30) continue;
+      changed[(i / 4) % SIZE < SIZE / 2 ? 0 : 1]!++;
+    }
+    expect(Math.min(...changed)).toBeGreaterThan(10);
   });
 
   it('draws a sea that looks like the particles', async () => {

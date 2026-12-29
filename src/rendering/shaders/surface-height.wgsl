@@ -13,6 +13,9 @@ fn vertexMain(
 ) -> HeightVertex {
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
   let index = drawnParticle(instance);
+  if (isParked(index) || isUnderSea(particlePosition(index))) {
+    return HeightVertex(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), 0.0);
+  }
   let center = drawnWaterPosition(particlePosition(index), particleVelocity(index)) - frame.tankMin;
   // Spray would show up as spikes, so only water that belongs to a body counts.
   let isBody = particleDensity(index) > 0.6 * PARTICLES_PER_CELL;

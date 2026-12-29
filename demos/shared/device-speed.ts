@@ -31,6 +31,8 @@ export function checkSpeed(
   let frames = 0;
   let seconds = 0;
   const stop = water.onFrame((elapsed) => {
+    // Browsers slow down pages that nobody is using, which says nothing about the GPU.
+    if (!document.hasFocus()) return;
     if (warmUp-- > 0 || elapsed > LONGEST_FRAME_SECONDS) return;
     frames++;
     seconds += elapsed;

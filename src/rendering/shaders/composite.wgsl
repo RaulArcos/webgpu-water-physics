@@ -9,6 +9,9 @@
 @group(0) @binding(6) var<uniform> colliderColors: array<vec4f, MAX_COLLIDERS>;
 @group(0) @binding(7) var foam: texture_2d<f32>;
 @group(0) @binding(8) var seaMap: texture_2d<f32>;
+// Solid things drawn by an extension, and how far away they are along the ray. 0 is nothing there.
+@group(0) @binding(9) var backdropColor: texture_2d<f32>;
+@group(0) @binding(10) var backdropDistance: texture_2d<f32>;
 
 const AIR_TO_WATER = 1.0 / 1.333;
 const REFLECTANCE_AT_NORMAL = 0.02;
@@ -133,11 +136,22 @@ fn sprayAt(point: vec3f) -> f32 {
   return smoothstep(1.8, 3.0, above);
 }
 
+// The water between the particles and the floor, if that is lower. See `floorDepth`.
+fn intersectStillWater(origin: vec3f, direction: vec3f) -> BoxHit {
+  // Overlaps the particles a bit, or there would be a seam.
+  let top = vec3f(frame.boundsMax.x, 0.5 * frame.cellSize, frame.boundsMax.z);
+  return intersectBox(origin, direction, frame.boundsMin, top);
+}
+
 // Metres of water along a ray that enters it at `point`.
 fn waterBehind(uv: vec2f, point: vec3f, direction: vec3f, spray: f32) -> f32 {
   let drawn = textureSampleLevel(thickness, linearSampler, uv, 0.0).x;
   if (frame.seaDepth == 0.0) {
-    return drawn;
+    if (frame.boundsMin.y == 0.0) {
+      return drawn;
+    }
+    let below = intersectStillWater(point, direction);
+    return drawn + max(below.far - max(below.near, 0.0), 0.0);
   }
   // The sea is not made of particles that could be added up. But it is full of water up to its surface,
   // so only spray above that needs the sum. That includes the sea behind the spray, so limit it.
@@ -145,7 +159,72 @@ fn waterBehind(uv: vec2f, point: vec3f, direction: vec3f, spray: f32) -> f32 {
   return mix(max(toWall, 0.0), min(drawn, frame.cellSize), spray);
 }
 
-fn shadeWater(uv: vec2f, direction: vec3f, distance: f32, normal: vec3f, gloss: f32) -> vec4f {
+// The backdrop at a pixel, or a miss.
+fn backdropAt(pixel: vec2i) -> SceneHit {
+  let size = vec2i(textureDimensions(backdropDistance));
+  let distance = textureLoad(backdropDistance, clamp(pixel, vec2i(0), size - 1), 0).x;
+  if (distance <= 0.0) {
+    return SceneHit(NO_HIT, vec4f(0.0));
+  }
+  return SceneHit(distance, textureLoad(backdropColor, clamp(pixel, vec2i(0), size - 1), 0));
+}
+
+fn pixelOf(point: vec3f) -> vec2i {
+  let clip = frame.projection * frame.view * vec4f(point, 1.0);
+  return vec2i((clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * frame.resolution);
+}
+
+// Nothing is known of what lies beyond the edges of the screen. Repeating the last pixel would draw
+// streaks, so look back inside instead.
+fn mirrored(pixel: vec2i) -> vec2i {
+  let last = vec2i(frame.resolution) - 1;
+  return last - abs(last - abs(pixel));
+}
+
+// Metres to a place in the backdrop, `straight` metres further on in the picture. A ray that got bent
+// goes down more steeply, so it gets as deep as that sooner.
+fn bentDepth(point: vec3f, place: vec3f, refracted: vec3f, straight: f32) -> f32 {
+  let drop = point.y - place.y;
+  if (drop <= 0.0 || refracted.y > -0.05) {
+    return straight;
+  }
+  return min(straight, drop / -refracted.y);
+}
+
+// What a refracted ray sees of the backdrop. It is only an image, so the ray first guesses how far
+// away it is from what lies straight ahead, and then looks where that would be on the screen.
+fn traceBackdrop(pixel: vec2i, point: vec3f, refracted: vec3f, distance: f32) -> SceneHit {
+  let ahead = backdropAt(pixel);
+  if (ahead.distance >= NO_HIT || ahead.distance <= distance) {
+    return SceneHit(NO_HIT, vec4f(0.0));
+  }
+  var hit = ahead;
+  var place = frame.cameraPosition + normalize(cameraRay(vec2f(pixel) + 0.5)) * ahead.distance;
+  var depth = bentDepth(point, place, refracted, ahead.distance - distance);
+  let bent = mirrored(pixelOf(point + refracted * depth));
+  let there = backdropAt(bent);
+  // Straight ahead is the foot of a wall, but the bent ray gets to the floor before that.
+  if (there.distance >= NO_HIT) {
+    return there;
+  }
+  // Anything nearer than the water is in front of it and cannot be seen through it.
+  if (there.distance > distance) {
+    hit = there;
+    place = frame.cameraPosition + normalize(cameraRay(vec2f(bent) + 0.5)) * hit.distance;
+    depth = bentDepth(point, place, refracted, hit.distance - distance);
+  }
+
+  // Sunlight that was focused and tinted on its way down, like on the tank floor.
+  let size = frame.tankMax.xz - frame.tankMin.xz;
+  let uv = (place.xz - frame.tankMin.xz) / size;
+  let light = textureSampleLevel(caustics, linearSampler, uv, 0.0);
+  let above = max(light.g - place.y, 0.0);
+  let focused = mix(1.0, light.r, 0.55 * smoothstep(0.0, 4.0 * frame.cellSize, above));
+  let sun = focused * exp(-frame.absorption * above);
+  return SceneHit(depth, vec4f(hit.color.rgb * mix(vec3f(1.0), sun, 0.7), 1.0));
+}
+
+fn shadeWater(pixel: vec2i, uv: vec2f, direction: vec3f, distance: f32, normal: vec3f, gloss: f32) -> vec4f {
   let point = frame.cameraPosition + direction * distance;
 
   let facing = clamp(dot(normal, -direction), 0.0, 1.0);
@@ -156,6 +235,10 @@ fn shadeWater(uv: vec2f, direction: vec3f, distance: f32, normal: vec3f, gloss: 
   let spray = sprayAt(point);
   let amount = waterBehind(uv, point, refracted, spray);
   var behind = traceScene(point, refracted, distance);
+  let bed = traceBackdrop(pixel, point, refracted, distance);
+  if (bed.distance < behind.distance) {
+    behind = bed;
+  }
   behind.color = mix(behind.color, vec4f(SPRAY_COLOR, 1.0), spray);
   let path = min(amount, behind.distance);
   let transmittance = exp(-frame.absorption * path);
@@ -183,18 +266,33 @@ fn encodeSrgb(linear: vec3f) -> vec3f {
 
 @fragment
 fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let pixel = vec2i(position.xy);
   let ray = cameraRay(position.xy);
   let direction = normalize(ray);
 
-  let scene = traceScene(frame.cameraPosition, direction, 0.0);
+  var scene = traceScene(frame.cameraPosition, direction, 0.0);
+  let drawn = backdropAt(pixel);
+  if (drawn.distance < scene.distance) {
+    scene = drawn;
+  }
   var color = scene.color;
-  let waterDistance = surfaceDepth(position.xy) * length(ray);
+  var waterDistance = surfaceDepth(position.xy) * length(ray);
+  // Still water shows its sides. Its top is under the particles.
+  let still = intersectStillWater(frame.cameraPosition, direction);
+  let isStill = frame.boundsMin.y < 0.0 && still.near > 0.0 && still.near < still.far &&
+    still.normal.y == 0.0 && (waterDistance == 0.0 || still.near < waterDistance);
+  waterDistance = select(waterDistance, still.near, isStill);
   var normal = vec3f(0.0);
   if (waterDistance > 0.0 && waterDistance < scene.distance) {
     let point = frame.cameraPosition + direction * waterDistance;
-    let merged = mergeWithSea(surfaceNormal(position.xy, surfaceOffset(position.xy)), point);
-    normal = flattenAgainstWalls(merged.normal, point);
-    let water = shadeWater(position.xy / frame.resolution, direction, waterDistance, normal, merged.particles);
+    var gloss = 1.0;
+    normal = still.normal;
+    if (!isStill) {
+      let merged = mergeWithSea(surfaceNormal(position.xy, surfaceOffset(position.xy)), point);
+      normal = flattenAgainstWalls(merged.normal, point);
+      gloss = merged.particles;
+    }
+    let water = shadeWater(pixel, position.xy / frame.resolution, direction, waterDistance, normal, gloss);
     color = over(water, scene.color);
   }
   color = over(shadeFoam(position.xy / frame.resolution, scene.distance, length(ray), normal), color);

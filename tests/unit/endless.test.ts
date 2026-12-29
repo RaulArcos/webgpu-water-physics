@@ -17,6 +17,22 @@ const config = createSimulationConfig({
 });
 
 describe('the tank of an endless sea', () => {
+  it('makes the cells larger when the GPU could not handle the window', () => {
+    const { gridSize, cellSize } = createSimulationConfig({
+      tank: { width: 130, height: 7.5, depth: 110 },
+      cells: 4_500_000,
+      gravity: [0, -9.81, 0],
+      viscosity: 0,
+      maxFill: 0.5,
+      window: { width: 64, depth: 64, edge: 4.4 },
+      isEndless: true,
+      windowStep: 4,
+    });
+    const blocks = gridSize.reduce((product, cells) => product * Math.ceil(cells / 4), 1);
+    expect(blocks).toBeLessThanOrEqual(65_535);
+    expect(gridSize[0] * cellSize).toBeCloseTo(64, -1);
+  });
+
   it('has open water on every side of the window', () => {
     expect(placeWindow(config, [-100, 100]).openSides).toEqual([1, 1, 1, 1]);
   });

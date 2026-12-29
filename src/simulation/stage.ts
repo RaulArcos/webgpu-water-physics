@@ -1,3 +1,4 @@
+import { Bindings, Pipeline } from '../gpu/pipeline';
 import { SimulationParams } from './layouts';
 
 /** Every solver shader uses this workgroup size, except for those that run once. */
@@ -5,8 +6,8 @@ const WORKGROUP_SIZE = 64;
 
 /** One compute shader with everything it reads and writes. */
 export interface Stage {
-  readonly pipeline: GPUComputePipeline;
-  readonly bindings: GPUBindGroup;
+  readonly pipeline: Pipeline<GPUComputePipeline>;
+  readonly bindings: Bindings;
 }
 
 /** `resources` go to group 0 in order. `SimulationParams` is available in every stage. */
@@ -24,32 +25,40 @@ export function createStagePipeline(
   device: GPUDevice,
   label: string,
   modules: readonly string[],
-): GPUComputePipeline {
+): Pipeline<GPUComputePipeline> {
   const code = [SimulationParams.wgsl, ...modules].join('\n');
   const module = device.createShaderModule({ label, code });
-  return device.createComputePipeline({ label, layout: 'auto', compute: { module } });
+  const descriptor = { label, layout: 'auto', compute: { module } } as const;
+  return new Pipeline(
+    device,
+    label,
+    () => device.createComputePipeline(descriptor),
+    () => device.createComputePipelineAsync(descriptor),
+  );
 }
 
 export function bindStage(
   device: GPUDevice,
-  pipeline: GPUComputePipeline,
+  pipeline: Pipeline<GPUComputePipeline>,
   resources: readonly (GPUBuffer | GPUTextureView)[],
 ): Stage {
-  const bindings = device.createBindGroup({
-    label: pipeline.label,
-    layout: pipeline.getBindGroupLayout(0),
-    entries: resources.map((resource, binding) => ({
-      binding,
-      resource: 'mapAsync' in resource ? { buffer: resource } : resource,
-    })),
-  });
+  const bindings = new Bindings(() =>
+    device.createBindGroup({
+      label: pipeline.label,
+      layout: pipeline.handle.getBindGroupLayout(0),
+      entries: resources.map((resource, binding) => ({
+        binding,
+        resource: 'mapAsync' in resource ? { buffer: resource } : resource,
+      })),
+    }),
+  );
   return { pipeline, bindings };
 }
 
 /** Runs a stage for `items` particles or cells, or a single workgroup without it. */
 export function runStage(pass: GPUComputePassEncoder, stage: Stage, items = 1): void {
-  pass.setPipeline(stage.pipeline);
-  pass.setBindGroup(0, stage.bindings);
+  pass.setPipeline(stage.pipeline.handle);
+  pass.setBindGroup(0, stage.bindings.handle);
   pass.dispatchWorkgroups(Math.ceil(items / WORKGROUP_SIZE));
 }
 
@@ -59,7 +68,7 @@ export function runStageIndirect(
   stage: Stage,
   workgroups: GPUBuffer,
 ): void {
-  pass.setPipeline(stage.pipeline);
-  pass.setBindGroup(0, stage.bindings);
+  pass.setPipeline(stage.pipeline.handle);
+  pass.setBindGroup(0, stage.bindings.handle);
   pass.dispatchWorkgroupsIndirect(workgroups, 0);
 }

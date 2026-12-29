@@ -9,6 +9,8 @@
 // Set per pipeline: (1, 0) for the horizontal pass, (0, 1) for the vertical one.
 override directionX: i32;
 override directionY: i32;
+// Looks at every second pixel. Good enough for all but the last pass, which evens out what that leaves.
+override isQuick: bool;
 
 const MAX_RADIUS_PIXELS = 24.0;
 // In particle radii.
@@ -36,7 +38,9 @@ fn fragmentMain(@builtin(position) pixel: vec4f) -> @location(0) f32 {
 
   var total = depth;
   var totalWeight = 1.0;
-  for (var i = 1; i <= radius; i++) {
+  // Particles far away are only a few pixels wide and need all of them.
+  let stride = select(1, 2, isQuick && radius >= 8);
+  for (var i = stride; i <= radius; i += stride) {
     let offset = vec2i(directionX, directionY) * i;
     let gaussian = exp(-f32(i * i) * falloff);
     // Samples count in opposite pairs. On a slope their average equals the centre, so only real

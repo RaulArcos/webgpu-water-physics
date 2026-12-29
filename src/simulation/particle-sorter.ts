@@ -1,4 +1,5 @@
-import type { ParticleFormat } from './particle-format';
+import type { Vec3 } from '../math/vec3';
+import { ROW_BYTES, type ParticleFormat } from './particle-format';
 import { PrefixSum } from './prefix-sum';
 import countParticlesWgsl from './shaders/count-particles.wgsl?raw';
 import scatterParticlesWgsl from './shaders/scatter-particles.wgsl?raw';
@@ -10,11 +11,11 @@ export interface SorterOptions {
   readonly params: GPUBuffer;
   readonly particles: GPUBuffer;
   readonly format: ParticleFormat;
-  readonly cellCount: number;
+  readonly gridSize: Vec3;
 }
 
-/** See `sortKey` in sort-key.wgsl. */
-const KEYS_PER_CELL = 4;
+/** Blocks in sort-key.wgsl. */
+const BLOCK = 4;
 
 /**
  * Sorts particles by position, so that neighbours in the water are neighbours in memory. A counting
@@ -24,16 +25,16 @@ export class ParticleSorter {
   readonly #particles: GPUBuffer;
   readonly #sorted: GPUBuffer;
   readonly #counts: GPUBuffer;
-  readonly #particleSize: number;
+  readonly #format: ParticleFormat;
   readonly #count: Stage;
   readonly #addUp: PrefixSum;
   readonly #scatter: Stage;
 
-  constructor(device: GPUDevice, { params, particles, format, cellCount }: SorterOptions) {
+  constructor(device: GPUDevice, { params, particles, format, gridSize }: SorterOptions) {
     const { STORAGE, COPY_DST, COPY_SRC } = GPUBufferUsage;
-    const keyCount = cellCount * KEYS_PER_CELL;
+    const keyCount = gridSize.reduce((count, cells) => count * Math.ceil(cells / BLOCK) * BLOCK, 1);
     this.#particles = particles;
-    this.#particleSize = format.size;
+    this.#format = format;
     this.#sorted = device.createBuffer({
       label: 'sorted particles',
       size: particles.size,
@@ -54,12 +55,7 @@ export class ParticleSorter {
     this.#scatter = createStage(
       device,
       'scatter particles',
-      [
-        windowWgsl,
-        sortKeyWgsl,
-        `const PARTICLE_WORDS = ${format.size / 4}u;\n`,
-        scatterParticlesWgsl,
-      ],
+      [windowWgsl, sortKeyWgsl, format.wgsl, scatterParticlesWgsl],
       [params, particles, this.#sorted, this.#counts],
     );
   }
@@ -71,8 +67,12 @@ export class ParticleSorter {
     this.#addUp.run(pass);
     runStage(pass, this.#scatter, particleCount);
     pass.end();
-    const size = particleCount * this.#particleSize;
-    encoder.copyBufferToBuffer(this.#sorted, 0, this.#particles, 0, size);
+    const { rows, capacity } = this.#format;
+    for (let row = 0; row < rows; row++) {
+      const start = row * capacity * ROW_BYTES;
+      const size = particleCount * ROW_BYTES;
+      encoder.copyBufferToBuffer(this.#sorted, start, this.#particles, start, size);
+    }
   }
 
   destroy(): void {

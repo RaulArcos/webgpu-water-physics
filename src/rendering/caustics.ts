@@ -1,6 +1,13 @@
 import type { FluidSimulation } from '../simulation/fluid-simulation';
 import type { ParticleInputs, SeaInputs } from './particle-inputs';
-import { bindResources, createPassPipeline, drawPass, TextureSet, type Draw } from './pipelines';
+import {
+  bindResources,
+  createPassPipeline,
+  drawPass,
+  TextureSet,
+  type Draw,
+  type RenderPipeline,
+} from './pipelines';
 import blurHeightWgsl from './shaders/blur-height.wgsl?raw';
 import causticsWgsl from './shaders/caustics.wgsl?raw';
 import fullscreenWgsl from './shaders/fullscreen.wgsl?raw';
@@ -79,7 +86,7 @@ export class Caustics {
     const frame = { buffer: frameBuffer };
     const heightBindings = bindResources(device, heightPipeline, particles.resources);
     const fullscreen = (
-      pipeline: GPURenderPipeline,
+      pipeline: RenderPipeline,
       inputs: GPUBindingResource[],
       target: GPUTextureView,
     ) => {

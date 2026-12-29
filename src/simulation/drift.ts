@@ -47,7 +47,7 @@ export class Drift {
       particles: createStage(
         device,
         'shift particles',
-        [format.wgsl, shiftParticlesWgsl],
+        [format.wgsl, format.storeWgsl, shiftParticlesWgsl],
         [params, particles],
       ),
       foam: createStage(device, 'shift foam', [FoamLayout.wgsl, shiftFoamWgsl], [params, foam]),

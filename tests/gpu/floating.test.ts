@@ -77,6 +77,46 @@ describe.skipIf(!device)('floating solids', () => {
     expect(Math.abs(pitch), `pitch is ${pitch.toFixed(2)} degrees`).toBeLessThan(2);
   });
 
+  it('keeps a boat flat while it turns hard', async () => {
+    simulation = createSimulation({ tank: { width: 1.6, height: 0.7, depth: 1.6 }, cells: 24_000 });
+    pour(simulation, simulation.config.tankOrigin, [0.8, 0.35, 0.8]);
+    const boat: Collider = {
+      shape: 'boat',
+      position: [0, 0.4, 0],
+      size: [0.8, 0.33, 0.31],
+      density: 420,
+      torque: [0, 20, 0],
+    };
+    simulation.setColliders([boat], 0);
+    let lowest = 1;
+    for (let second = 0; second < 6; second++) {
+      await run(simulation, 1);
+      await syncColliders(simulation);
+      lowest = Math.min(lowest, rotateVector(boat.rotation!, [0, 1, 0])[1]);
+    }
+    expect(lowest).toBeGreaterThan(0.9);
+  });
+
+  it('lifts the stern of a boat that hits the floor', async () => {
+    simulation = createSimulation({ gravity: [0, 0, 0] });
+    // Far from the only water, so just the floor can turn the boat.
+    pour(simulation, [-0.5, 0, -0.25], [-0.45, 0.05, -0.2]);
+    const boat: Collider = {
+      shape: 'boat',
+      position: [0.1, 0.35, 0],
+      size: [0.6, 0.28, 0.26],
+      density: 420,
+      rotation: rotationAround([0, 0, 1], 40),
+    };
+    const bowRise = () => rotateVector(boat.rotation!, [1, 0, 0])[1];
+    const before = bowRise();
+    boat.force = [0, -20, 0];
+    simulation.setColliders([boat], 0);
+    await run(simulation, 0.5);
+    await syncColliders(simulation);
+    expect(bowRise()).toBeLessThan(before - 0.2);
+  });
+
   it('pushes a solid with the given force', async () => {
     simulation = createSimulation({ gravity: [0, 0, 0] });
     // Far from the only water, so nothing slows it down.
@@ -109,5 +149,26 @@ describe.skipIf(!device)('floating solids', () => {
     await run(simulation, 2);
     await syncColliders(simulation);
     expect(ball.position[1]).toBeCloseTo(0.1, 1);
+  });
+
+  it('reports where a solid floats while another one is moved', async () => {
+    simulation = createSimulation({ gravity: [0, 0, 0] });
+    pour(simulation, [-0.5, 0, -0.25], [-0.45, 0.05, -0.2]);
+    const mass = 500 * (4 / 3) * Math.PI * 0.1 ** 3;
+    const ball: Collider = {
+      shape: 'sphere',
+      position: [-0.2, 0.5, 0],
+      radius: 0.1,
+      density: 500,
+      force: [mass, 0, 0],
+    };
+    const wall: Collider = { shape: 'box', position: [0.4, 0.1, 0], size: [0.05, 0.1, 0.1] };
+    simulation.setColliders([ball, wall], 0);
+    await run(simulation, 0.5);
+    const isRead = syncColliders(simulation);
+    wall.position = [0.4, 0.12, 0];
+    simulation.setColliders([ball, wall], 0.01);
+    await isRead;
+    expect(ball.position[0]).toBeCloseTo(-0.2 + 0.125, 2);
   });
 });

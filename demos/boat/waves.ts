@@ -5,7 +5,7 @@ import { onChoice } from './choice';
 const STRENGTHS: Readonly<Record<string, readonly [along: number, across: number]>> = {
   calm: [0, 0],
   gentle: [0.3, 0.2],
-  rough: [1.3, 0.8],
+  rough: [1, 0.6],
 };
 /** Seconds for the waves to build up or stop being driven. */
 const BUILD_UP = 1.5;

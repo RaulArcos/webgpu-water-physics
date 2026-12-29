@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Collider } from '../../src/simulation/collider';
 import type { FluidSimulation } from '../../src/simulation/fluid-simulation';
 import { createSimulation, device, mean, pour, readParticles, run } from './harness';
 
@@ -60,6 +61,20 @@ describe.skipIf(!device)('FluidSimulation', () => {
 
     const nearest = Math.min(...positions.map(([x, y, z]) => Math.hypot(x, y - 0.15, z)));
     expect(nearest).toBeGreaterThan(ball.radius * 0.99);
+  });
+
+  it('comes to rest beside a wall', async () => {
+    simulation = createSimulation();
+    pour(simulation, [-0.5, 0, -0.25], [0, 0.3, 0.25]);
+    const wall: Collider = { shape: 'box', position: [0.06, 0.4, 0], size: [0.12, 0.8, 0.6] };
+    simulation.setColliders([wall], 0);
+    await run(simulation, 4);
+    const { positions, speeds } = await readParticles(simulation);
+    const beside = positions.flatMap(([x], i) => (x > -0.05 && x < 0.01 ? [i] : []));
+    const highest = Math.max(...beside.map((i) => positions[i]![1]));
+    const speed = mean(beside.map((i) => speeds[i]!));
+    expect(highest).toBeLessThan(0.36);
+    expect(speed).toBeLessThan(0.12);
   });
 
   it('reuses the oldest particles once it is full', async () => {

@@ -10,8 +10,14 @@ export interface BoatType {
   readonly color: string;
   /** Engine thrust in newtons at normal speed. */
   readonly thrust: number;
-  /** Radians per second with the rudder hard over. */
-  readonly turnRate: number;
+  /** An outboard motor turns the whole propeller. */
+  readonly steering: 'rudder' | 'outboard';
+  /** Metres. */
+  readonly propellerRadius: number;
+  /** m² */
+  readonly rudderArea: number;
+  /** m² */
+  readonly keelArea: number;
 }
 
 /** By the value of their `[data-boat]` button. */
@@ -21,16 +27,22 @@ export const BOATS: Readonly<Record<string, BoatType>> = {
     size: [1.1, 0.52, 0.5],
     density: 400,
     color: '#a5402d',
-    thrust: 95,
-    turnRate: 2.4,
+    thrust: 130,
+    steering: 'outboard',
+    propellerRadius: 0.13,
+    rudderArea: 0,
+    keelArea: 0.02,
   },
   workboat: {
     model: 'workboat',
     size: [1.6, 0.66, 0.62],
     density: 420,
     color: '#1f4e6b',
-    thrust: 220,
-    turnRate: 1.8,
+    thrust: 300,
+    steering: 'rudder',
+    propellerRadius: 0.18,
+    rudderArea: 0.08,
+    keelArea: 0.03,
   },
   freighter: {
     model: 'freighter',
@@ -38,8 +50,11 @@ export const BOATS: Readonly<Record<string, BoatType>> = {
     // Light, so that rough waves do not flood its deck and pull it under.
     density: 240,
     color: '#2b3a42',
-    thrust: 300,
-    turnRate: 0.9,
+    thrust: 480,
+    steering: 'rudder',
+    propellerRadius: 0.2,
+    rudderArea: 0.13,
+    keelArea: 0.06,
   },
 };
 

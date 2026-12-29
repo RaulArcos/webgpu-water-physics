@@ -1,7 +1,8 @@
-import type { BoatCollider, Vec3, Water } from 'webgpu-water-physics';
+import { rotateVector, type BoatCollider, type Vec3, type Water } from 'webgpu-water-physics';
 import { BOATS, createBoat } from './boats';
 import { onChoice } from './choice';
 import { Helm } from './helm';
+import { installMachinery } from './machinery';
 
 /** Seconds the camera trails behind the boat. */
 const CAMERA_LAG = 0.4;
@@ -14,7 +15,7 @@ export class Captain {
   #type = BOATS.workboat!;
   #water: Water | null = null;
   #waterDepth = 0;
-  #density = 1;
+  #lastTime = 0;
   #boat = createBoat(this.#type, [0, 0, 0]);
 
   constructor(root: ParentNode) {
@@ -30,21 +31,25 @@ export class Captain {
     return this.#boat;
   }
 
-  /** Puts the boat in the middle of new water. `density` multiplies that of every boat. */
-  board(water: Water, waterDepth: number, density = 1): void {
+  /** Puts the boat in the middle of new water. */
+  board(water: Water, waterDepth: number): void {
     this.#water = water;
-    this.#density = density;
+    this.#lastTime = water.time;
     this.#waterDepth = waterDepth;
-    this.#boat = this.#build([0, waterDepth, 0]);
+    this.#boat = createBoat(this.#type, [0, waterDepth, 0]);
     water.colliders.push(this.#boat);
-    this.#helm.takeOver(this.#boat, this.#type);
+    this.#helm.takeOver(installMachinery(this.#boat, this.#type));
   }
 
   /** Call every frame. */
-  update(elapsed: number): void {
-    this.#helm.update(elapsed);
+  update(): void {
+    if (!this.#water) return;
+    // On a slow device the water runs slower than the clock, and so should the engine.
+    const { time } = this.#water;
+    this.#helm.update(time - this.#lastTime);
+    this.#lastTime = time;
     const [x, , z] = this.#boat.position;
-    if (this.#water) this.#water.detailCenter = [x, z];
+    this.#water.detailCenter = [x, z];
   }
 
   /** Moves the camera after the boat. */
@@ -60,20 +65,21 @@ export class Captain {
     ];
   }
 
-  #build(position: Vec3, heading = 0): BoatCollider {
-    const { density } = this.#type;
-    return createBoat({ ...this.#type, density: density * this.#density }, position, heading);
-  }
-
   /** Swaps the boat in the running simulation. */
   #swapBoat(): void {
     if (!this.#water) return;
     const { colliders } = this.#water;
     const [x, , z] = this.#boat.position;
     const position: Vec3 = [x, this.#waterDepth, z];
-    const next = this.#build(position, this.#helm.heading);
+    const next = createBoat(this.#type, position, headingOf(this.#boat));
     colliders.splice(colliders.indexOf(this.#boat), 1, next);
     this.#boat = next;
-    this.#helm.takeOver(next, this.#type);
+    this.#helm.takeOver(installMachinery(next, this.#type));
   }
+}
+
+/** Radians, seen from above. 0 is +x, and growing turns left. */
+function headingOf({ rotation = [0, 0, 0, 1] }: BoatCollider): number {
+  const [x, , z] = rotateVector(rotation, [1, 0, 0]);
+  return Math.atan2(-z, x);
 }
