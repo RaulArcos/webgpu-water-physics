@@ -36,6 +36,30 @@ describe.skipIf(!device)('floating solids', () => {
     expect(Math.abs(box.rotation![3])).toBeGreaterThan(0.98);
   });
 
+  it('feels low weight lag behind when pushed, and not at all in free fall', async () => {
+    simulation = createSimulation();
+    pour(simulation, [-0.5, 0, -0.25], [-0.45, 0.05, -0.2]);
+    const box = (force?: [number, number, number]): Collider => ({
+      shape: 'box',
+      position: [0, 0.6, 0],
+      size: [0.2, 0.1, 0.1],
+      density: 500,
+      ballast: [0, -0.04, 0],
+      rotation: rotationAround([0, 0, 1], 20),
+      force,
+    });
+    const nose = async (solid: Collider) => {
+      simulation.setColliders([solid], 0);
+      await run(simulation, 0.15);
+      await syncColliders(simulation);
+      return rotateVector(solid.rotation!, [1, 0, 0])[1];
+    };
+    const tilt = Math.sin((20 * Math.PI) / 180);
+    expect(await nose(box())).toBeCloseTo(tilt, 1);
+    // Pushed forward in the middle, the weight below stays behind and the nose goes down. 1 kg, so 10 m/s².
+    expect(await nose(box([10, 0, 0]))).toBeLessThan(tilt - 0.1);
+  });
+
   it('turns a tipped boat upright again', async () => {
     simulation = createSimulation();
     pour(simulation, [-0.5, 0, -0.25], [0.5, 0.4, 0.25]);

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Collider } from '../../src/simulation/collider';
-import { ColliderLayout } from '../../src/simulation/layouts';
+import { ColliderLayout, MAX_COLLIDERS } from '../../src/simulation/layouts';
 import type { FluidSimulation } from '../../src/simulation/fluid-simulation';
 import {
   createSimulation,
@@ -84,7 +84,8 @@ describe.skipIf(!device)('an endless sea', () => {
     expect(Math.abs(ball.position[1] - before[1])).toBeLessThan(0.08);
     const data = await readBuffer(simulation.device, simulation.colliders.buffer);
     const { cellSize, tankOrigin } = simulation.config;
-    const postX = data[data.length / 16]! * cellSize + tankOrigin[0] + simulation.drift[0];
+    const postX =
+      data[data.length / MAX_COLLIDERS]! * cellSize + tankOrigin[0] + simulation.drift[0];
     expect(postX).toBeCloseTo(-0.6, 2);
   });
 

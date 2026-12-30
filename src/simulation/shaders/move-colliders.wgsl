@@ -7,12 +7,19 @@
 const BOUNCE = 0.2;
 // Share of the spin kept per substep. Removes the last bit of jitter at rest.
 const SPIN_KEPT = 0.9995;
-// Cells per step. A little less than the water can do, so that it can get out of the way.
-const MAX_SPEED = 0.8;
+// Cells per step. A little more than the water can do: a racing boat outruns the water that it throws up.
+const MAX_SPEED = 1.4;
 
-// Weight low in the keel turns a tilted boat upright again. The solid still turns around its centre.
+// How hard a solid can be pushed for its ballast to feel all of it, relative to gravity. More is a crash.
+const HARDEST_PUSH = 5.0;
+
+// Weight low in the keel turns a tilted boat upright again. It also lags behind when the boat is pushed around, so
+// that a turn does not tip it over and its engine does not lift its bow. The solid still turns around its centre.
 fn ballastTorque(collider: Collider) -> vec3f {
-  return cross(rotate(collider.rotation, collider.ballast), params.gravity / collider.inverseMass);
+  let change = collider.velocity - collider.lastVelocity;
+  let most = HARDEST_PUSH * length(params.gravity);
+  let felt = change * min(1.0, most / max(length(change), 1e-9));
+  return cross(rotate(collider.rotation, collider.ballast), (params.gravity - felt) / collider.inverseMass);
 }
 
 // Reading also empties them for the next substep.
@@ -98,6 +105,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   collider.center += collider.velocity;
   collider.rotation = turned(collider.rotation, collider.angularVelocity);
 
+  collider.lastVelocity = collider.velocity;
   // An endless sea has no bottom for solids either, so nothing floating can run aground.
   if (params.isEndless == 1) {
     storeCollider(index, collider);
@@ -113,6 +121,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let inwards = (inside - collider.center) * collider.velocity > vec3f(0.0);
   collider.velocity = select(collider.velocity, -BOUNCE * collider.velocity, hit & !inwards);
   collider.center = inside;
+  collider.lastVelocity = collider.velocity;
 
   storeCollider(index, collider);
 }

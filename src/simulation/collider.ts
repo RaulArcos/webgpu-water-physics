@@ -71,7 +71,7 @@ interface ColliderBase {
    * everything else in the middle.
    */
   readonly ballast?: Vec3;
-  /** Only on floating solids. All of them together can have 64 propellers and fins. */
+  /** Only on floating solids. All of them together can have 96 propellers and fins. */
   propellers?: readonly Propeller[];
   /** Rudders and keels. Only on floating solids. */
   fins?: readonly Fin[];

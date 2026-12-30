@@ -140,6 +140,8 @@ export const ColliderLayout = defineStruct('Collider', {
   rise: 'vec3f',
   /** 1 while it floats in water that nothing has disturbed, where its hull carries it as at sea. */
   stillness: 'f32',
+  /** Its velocity after the last substep, which tells how hard it is being pushed around. */
+  lastVelocity: 'vec3f',
 });
 
 export const MAX_COLLIDERS = 24;

@@ -223,6 +223,7 @@ export class ColliderSet {
       extent,
       radius: length(extent),
       velocity: scale(velocity, timeStep / cellSize),
+      lastVelocity: scale(velocity, timeStep / cellSize),
       inverseMass: body ? unit / body.mass : 0,
       angularVelocity: scale(spin, timeStep),
       steady: collider.steady && this.#config.sea ? 1 : 0,
