@@ -171,7 +171,7 @@ export async function createWater(
 export class Water {
   /** Actual tank size, after rounding. */
   readonly tank: TankSize;
-  /** Solids in the water. Add, remove or move them at any time. At most 16 are used. */
+  /** Solids in the water. Add, remove or move them at any time. At most 24 are used. */
   readonly colliders: Collider[];
   /** Taps that pour water. Add, remove or change them at any time. */
   readonly emitters: Emitter[];

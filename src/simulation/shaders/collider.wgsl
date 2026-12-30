@@ -9,6 +9,7 @@ const SHAPE_FREIGHTER = 5u;
 // 6 is the track of webgpu-solids-physics, which shares these numbers.
 const SHAPE_BUCKET = 7u;
 const SHAPE_CONTAINER = 8u;
+const SHAPE_CATAMARAN = 9u;
 
 struct Surface {
   // Negative inside the solid.
@@ -39,7 +40,7 @@ fn colliderVelocityAt(collider: Collider, point: vec3f) -> vec3f {
 }
 
 fn isBoat(shape: u32) -> bool {
-  return shape >= SHAPE_WORKBOAT && shape <= SHAPE_FREIGHTER;
+  return (shape >= SHAPE_WORKBOAT && shape <= SHAPE_FREIGHTER) || shape == SHAPE_CATAMARAN;
 }
 
 fn boxDistance(point: vec3f, extent: vec3f) -> f32 {
@@ -47,14 +48,21 @@ fn boxDistance(point: vec3f, extent: vec3f) -> f32 {
   return length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
+// A catamaran has two hulls. Half the width of each, and how far their middles are to the sides.
+const TWIN_WIDTH = 0.24;
+const TWIN_OFFSET = 0.76;
+
 // Outline of the boat's hull at one point along its length and height.
 struct HullSection {
   halfWidth: f32,
+  // From the middle of the boat to that of a hull. 0 for boats with a single one.
+  offset: f32,
   // Height of the deck, which rises towards both ends.
   deck: f32,
 }
 
-fn hullSection(point: vec3f, extent: vec3f) -> HullSection {
+fn hullSection(shape: u32, point: vec3f, extent: vec3f) -> HullSection {
+  let isTwin = shape == SHAPE_CATAMARAN;
   let rise = clamp((point.y + extent.y) / (1.2 * extent.y), 0.0, 1.0);
   // The bow leans forward: the hull is shorter at the keel than at the deck.
   let along = point.x / (extent.x * mix(0.8, 1.0, rise));
@@ -66,15 +74,21 @@ fn hullSection(point: vec3f, extent: vec3f) -> HullSection {
   let round = 1.0 - (1.0 - rise) * (1.0 - rise);
   let fullness = mix(mix(0.4, 1.0, round), mix(0.1, 1.0, rise), bow);
   return HullSection(
-    extent.z * outline * fullness,
+    extent.z * outline * fullness * select(1.0, TWIN_WIDTH, isTwin),
+    select(0.0, extent.z * TWIN_OFFSET, isTwin),
     extent.y * (0.02 + 0.3 * bow * bow + 0.08 * stern * stern),
   );
+}
+
+// Metres or cells from the side of the nearest hull, negative inside of it.
+fn besideHull(point: vec3f, section: HullSection) -> f32 {
+  return abs(abs(point.z) - section.offset) - section.halfWidth;
 }
 
 // Roughly the distance to the hull below the height `top`. Too large where the sides slope.
 fn hullDistance(point: vec3f, extent: vec3f, section: HullSection, top: f32) -> f32 {
   return max(
-    abs(point.z) - section.halfWidth,
+    besideHull(point, section),
     max(abs(point.x) - extent.x, max(point.y - top, -extent.y - point.y)),
   );
 }
@@ -82,10 +96,22 @@ fn hullDistance(point: vec3f, extent: vec3f, section: HullSection, top: f32) -> 
 // The solid that the water feels: a hull with a flat deck and what stands on it. The renderer draws
 // a more detailed boat with the same outline, see boat.wgsl.
 fn boatDistance(shape: u32, point: vec3f, extent: vec3f) -> f32 {
-  let section = hullSection(point, extent);
+  let section = hullSection(shape, point, extent);
   let hull = hullDistance(point, extent, section, section.deck);
   if (shape == SHAPE_DINGHY) {
     return hull;
+  }
+  if (shape == SHAPE_CATAMARAN) {
+    // What holds the hulls together, high enough for the water to run through below it.
+    let wing = boxDistance(
+      point - extent * vec3f(-0.3, 0.1, 0.0),
+      extent * vec3f(0.55, 0.14, TWIN_OFFSET),
+    );
+    let cockpit = boxDistance(
+      point - extent * vec3f(-0.3, 0.4, 0.0),
+      extent * vec3f(0.36, 0.3, 0.3),
+    );
+    return min(hull, min(wing, cockpit));
   }
   if (shape == SHAPE_FREIGHTER) {
     let bridge = boxDistance(

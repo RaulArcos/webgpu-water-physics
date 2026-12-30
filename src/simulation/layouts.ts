@@ -142,7 +142,7 @@ export const ColliderLayout = defineStruct('Collider', {
   stillness: 'f32',
 });
 
-export const MAX_COLLIDERS = 16;
+export const MAX_COLLIDERS = 24;
 
 /**
  * WGSL for each struct and the functions that copy one from or to a storage array, which has to be

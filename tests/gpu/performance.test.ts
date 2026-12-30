@@ -122,9 +122,10 @@ describe.skipIf(!device)('lists of what is worth drawing', () => {
     simulation.findsSurface = true;
     pour(simulation, simulation.config.tankOrigin, [0.5, 0.6, 0.25]);
     await run(simulation, 0.2);
-    const [, count, , , ...list] = new Uint32Array(
+    const data = new Uint32Array(
       (await readBuffer(simulation.device, simulation.surface.buffer)).buffer,
     );
+    const [count, list] = [data[1]!, data.subarray(8)];
     const { positions } = await readParticles(simulation);
     const listed = new Set(list.slice(0, count));
     expect(listed.size).toBe(count);
@@ -138,6 +139,21 @@ describe.skipIf(!device)('lists of what is worth drawing', () => {
         expect.fail(`left out a particle at ${x}, ${y}, ${z}`);
       }
     });
+  });
+
+  it('lists loose drops in pieces, but only close to the camera', async () => {
+    simulation = createSimulation({ cells: 40_000 });
+    simulation.findsSurface = true;
+    // Too far apart to touch.
+    simulation.addParticles(new Float32Array([-0.3, 0.5, 0, 0, 0.5, 0, 0.3, 0.5, 0]));
+    const countFrom = async (distance: number) => {
+      simulation.surface.setViewer([0, 0, 0], distance);
+      await run(simulation, 0.02);
+      const data = await readBuffer(simulation.device, simulation.surface.buffer);
+      return new Uint32Array(data.buffer)[1];
+    };
+    expect(await countFrom(1000)).toBe(3 * 8);
+    expect(await countFrom(1)).toBe(3);
   });
 
   it.each([true, false])('lists each bubble once (live only: %s)', async (liveFoamOnly) => {

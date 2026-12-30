@@ -3,13 +3,15 @@
 Particle-based water for the browser. MLS-MPM on WebGPU compute shaders, written in TypeScript.
 
 <p>
+  <img src="docs/images/ford.gif" width="49%" alt="A dump truck drives through a flooded road and throws up a wall of water">
+  <img src="docs/images/workboat.gif" width="49%" alt="A workboat swerves from side to side at full speed and leaves a wake">
   <img src="docs/images/boat.gif" width="49%" alt="A small workboat speeding across a tank, leaving a wake and bumping a buoy">
   <img src="docs/images/stream.gif" width="49%" alt="Water streaming past a boat that is held still">
 </p>
 
 **[Try it now](https://raularcos.github.io/water-demos/)**: all the demos, running in your browser.
 
-These are the `boat` and `stream` demos at their default particle counts, about 200,000, rendered at full speed. A slower GPU shows them in slow motion.
+Everything moves by simulation. The upper two are from the `offroad` demo of [webgpu-solids-physics](https://github.com/RaulArcos/webgpu-solids-physics), which shares its tank with this engine, rendered frame by frame with more particles than it starts with. The lower two are the `boat` and `stream` demos here at their default particle counts, about 200,000. A slower GPU shows them in slow motion.
 
 No runtime dependencies, about 50 kB gzipped.
 
@@ -84,7 +86,7 @@ Give a collider a `density` in kg/m³ and the water carries it. Below 1000 it fl
 ```ts
 water.colliders.push({
   shape: 'boat', // or 'box', 'sphere'
-  model: 'workboat', // or 'dinghy', 'freighter'
+  model: 'workboat', // or 'dinghy', 'freighter', 'catamaran'
   position: [0, 0.6, 0],
   size: [0.8, 0.35, 0.35],
   density: 420,
@@ -158,23 +160,24 @@ await createWater(canvas, { performance: 'speed' });
 await createWater(canvas, { performance: { preset: 'speed', surfaceScale: 1 } });
 ```
 
-| Option                  | `quality` | `balanced` | `speed`   |                                                              |
-| ----------------------- | --------- | ---------- | --------- | ------------------------------------------------------------ |
-| `stepSize`              | `0.5`     | `0.6`      | `0.65`    | Length of a physics step. Longer is faster, 0.7 is the limit |
-| `maxWaterDepth`         | `'tank'`  | `'tank'`   | `'water'` | Deepest water to expect, or a number of metres               |
-| `compactParticles`      | `false`   | `true`     | `true`    | 48 bytes per particle instead of 80                          |
-| `keepSwirls`            | `true`    | `true`     | `false`   | Swirls and wakes last several times longer. 16 bytes more    |
-| `maxFoam`               | 262,144   | 262,144    | 32,768    | Most foam particles                                          |
-| `liveFoamOnly`          | `true`    | `true`     | `true`    | Skip foam slots that are empty                               |
-| `rippleDetail`          | `4`       | `4`        | `4`       | Ripples along each side of a grid cell, up to 8. 0 is none   |
-| `sortInterval` *        | `16`      | `16`       | `16`      | Frames between sorting particles by position. 0 is never     |
-| `skipHiddenParticles` * | `true`    | `true`     | `true`    | Do not draw particles deep inside the water                  |
-| `smoothMotion` *        | `true`    | `true`     | `true`    | Slide everything between physics steps                       |
-| `surfaceScale` *        | `1`       | `1`        | `0.5`     | Resolution of the water surface, 0.25 to 1                   |
-| `causticsInterval` *    | `1`       | `2`        | `2`       | Frames between updates of the light on the floor             |
-| `reflections` *         | `true`    | `true`     | `false`   | Mirror boats, machines and the shore, not only the sky       |
-| `targetFps` *           | `0`       | `0`        | `30`      | Lower the resolution when the frame rate is below this       |
-| `minPixelRatio` *       | `0.75`    | `0.75`     | `0.75`    | Lowest resolution `targetFps` may use                        |
+| Option                  | `quality` | `balanced` | `speed`   |                                                                   |
+| ----------------------- | --------- | ---------- | --------- | ----------------------------------------------------------------- |
+| `stepSize`              | `0.5`     | `0.6`      | `0.65`    | Length of a physics step. Longer is faster, 0.7 is the limit      |
+| `maxWaterDepth`         | `'tank'`  | `'tank'`   | `'water'` | Deepest water to expect, or a number of metres                    |
+| `compactParticles`      | `false`   | `true`     | `true`    | 48 bytes per particle instead of 80                               |
+| `keepSwirls`            | `true`    | `true`     | `false`   | Swirls and wakes last several times longer. 16 bytes more         |
+| `maxFoam`               | 262,144   | 262,144    | 32,768    | Most foam particles                                               |
+| `liveFoamOnly`          | `true`    | `true`     | `true`    | Skip foam slots that are empty                                    |
+| `rippleDetail`          | `4`       | `4`        | `4`       | Ripples along each side of a grid cell, up to 8. 0 is none        |
+| `sortInterval` *        | `16`      | `16`       | `16`      | Frames between sorting particles by position. 0 is never          |
+| `skipHiddenParticles` * | `true`    | `true`     | `true`    | Do not draw particles deep inside the water                       |
+| `largestDrop` *         | `6`       | `6`        | `6`       | Pixels from which a loose drop close by is drawn as 8. 0 is never |
+| `smoothMotion` *        | `true`    | `true`     | `true`    | Slide everything between physics steps                            |
+| `surfaceScale` *        | `1`       | `1`        | `0.5`     | Resolution of the water surface, 0.25 to 1                        |
+| `causticsInterval` *    | `1`       | `2`        | `2`       | Frames between updates of the light on the floor                  |
+| `reflections` *         | `true`    | `true`     | `false`   | Mirror boats, machines and the shore, not only the sky            |
+| `targetFps` *           | `0`       | `0`        | `30`      | Lower the resolution when the frame rate is below this            |
+| `minPixelRatio` *       | `0.75`    | `0.75`     | `0.75`    | Lowest resolution `targetFps` may use                             |
 
 Those with a * can change while it runs, with `water.setPerformance({ surfaceScale: 0.5 })`. The others need a new `createWater`. `water.performance` tells you what is in use.
 
@@ -225,7 +228,7 @@ const water = await createWater(canvas, {
 - Wakes fade out towards the edge of `tank`, and `appearance.haze` hides where the surface stops.
 - `horizon` is how far away the sea ends, in metres.
 - `seabed` puts land in it: the height of the bottom anywhere on the map. The water stays out of the land and its waves calm down behind it, but drawing the land is up to an extension.
-- There is room for 16 solids at a time, so add and remove them as you travel. `demos/free-roam` does that with its buoys.
+- There is room for 24 solids at a time, so add and remove them as you travel. `demos/free-roam` does that with its buoys.
 
 You can try every option in the demos, under Performance in the panel.
 

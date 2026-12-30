@@ -1,8 +1,10 @@
 import { PARTICLES_PER_CELL } from '../simulation/config';
+import surfaceListWgsl from '../simulation/shaders/surface-list.wgsl?raw';
 import type { FluidSimulation } from '../simulation/fluid-simulation';
 import { FrameLayout } from './layouts';
 import drawnParticleWgsl from './shaders/drawn-particle.wgsl?raw';
 import drawnPositionWgsl from './shaders/drawn-position.wgsl?raw';
+import mergingWgsl from './shaders/merging.wgsl?raw';
 
 /** What every pass that draws particles needs. */
 export interface ParticleInputs {
@@ -22,8 +24,10 @@ export function createParticleInputs(
       FrameLayout.wgsl,
       simulation.format.wgsl,
       `const PARTICLES_PER_CELL = ${PARTICLES_PER_CELL}.0;\n`,
+      surfaceListWgsl,
       drawnParticleWgsl,
       drawnPositionWgsl,
+      mergingWgsl,
     ],
     resources: [
       { buffer: frameBuffer },

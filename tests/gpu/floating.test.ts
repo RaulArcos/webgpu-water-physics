@@ -59,6 +59,7 @@ describe.skipIf(!device)('floating solids', () => {
     ['dinghy', 400],
     ['workboat', 420],
     ['freighter', 240],
+    ['catamaran', 300],
   ] as const)('floats a %s level', async (model, density) => {
     simulation = createSimulation({ tank: { width: 1.4, height: 0.6, depth: 0.8 }, cells: 60_000 });
     pour(simulation, simulation.config.tankOrigin, [0.7, 0.3, 0.4]);

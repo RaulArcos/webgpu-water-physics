@@ -1,8 +1,10 @@
-import type {
-  LivePerformanceOptions,
-  PerformanceOptions,
-  PerformancePreset,
-  Water,
+import {
+  resolvePerformance,
+  type LivePerformanceOptions,
+  type PerformanceOptions,
+  type PerformancePreset,
+  type ResolvedPerformance,
+  type Water,
 } from 'webgpu-water-physics';
 import { element, field } from './elements';
 
@@ -136,6 +138,7 @@ export class PerformanceControls {
 
     this.#preset = select(PRESETS, (preset) => {
       settings.options = { preset };
+      this.#show(resolvePerformance(settings.options));
       onRestart();
     });
     this.root.append(field('Preset', this.#preset));
@@ -171,8 +174,12 @@ export class PerformanceControls {
     const { preset = 'quality' } = this.#settings.options;
     this.#preset.selectedIndex = PRESETS.findIndex(([, value]) => value === preset);
     if (this.#detailArea) this.#detailArea.selectedIndex = Number(this.#settings.detailArea);
+    this.#show(water.performance);
+  }
+
+  #show(performance: ResolvedPerformance): void {
     for (const [{ key, options }, control] of this.#selects) {
-      control.selectedIndex = options.findIndex(([, value]) => value === water.performance[key]);
+      control.selectedIndex = options.findIndex(([, value]) => value === performance[key]);
     }
   }
 }

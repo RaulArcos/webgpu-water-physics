@@ -49,7 +49,7 @@ They are stored in a ring of `maxFoam`, where new ones replace the oldest. With 
 `ripples.ts` adds the waves that are too short for the grid. Like foam, they follow the water and never push it, so they only change how it looks. Two stages run once per frame:
 
 1. **`find-flow.wgsl`**: velocity and height of the water at its surface, for every column of the grid.
-2. **`move-ripples.wgsl`**: a picture of heights with `rippleDetail` texels per cell. The flow carries it along, and it spreads by the wave equation. Hulls that push water aside start ripples, and so do eddies smaller than a cell. How strong those are follows from the shear in the flow. Where exactly they rise is random, because the grid cannot know it.
+2. **`move-ripples.wgsl`**: a picture of heights with `rippleDetail` texels per cell. The flow carries it along, and it spreads by the wave equation. Three things start ripples: hulls that push water aside, eddies smaller than a cell, and drops that fall in. How strong the eddies are follows from the shear in the flow, and the drops give the momentum that they fall with. Where exactly they rise is random, because the grid cannot know it.
 
 The picture wraps around like the grid, so nothing moves when the window does. Being carried along a little in every frame would blur it within a few of them, which is why it is sampled with Catmull-Rom. The composite pass adds the slopes to the normal, and fades them out where they get smaller than a pixel and at the edge of the window.
 
@@ -60,9 +60,9 @@ The picture wraps around like the grid, so nothing moves when the window does. B
 - **Sorting** (`particle-sorter.ts`): a counting sort with a prefix sum, every few frames. Particles that are close in the water become close in memory. The order also has to keep the 64 particles of a workgroup inside the small box that `particles-to-grid.wgsl` adds up in fast memory. Those that miss it are written one by one, and a few percent of them cost as much as all the others. Sorted particles are recycled by `id`, because their place no longer tells their age.
 - **Particle formats** (`particle-format.ts`): shaders go through `particlePosition` and similar functions, so they do not know whether particles take 80 or 48 bytes. The buffer holds the position and density of all particles first, then all velocities, then the rest. Stages that need only the first part read only that.
 - **Step length** (`config.ts`): follows from the speed of sound, which follows from the deepest water expected.
-- **Surface list** (`find-surface.wgsl`): particles with full cells on all sides are left out of the depth pass. Thickness still needs all of them, except at sea, where it is only used for spray.
+- **Surface list** (`find-surface.wgsl`): particles with full cells on all sides are left out of the depth pass. Thickness still needs all of them, except at sea, where it is only used for spray and leaves out everything below that.
 - **Smooth motion**: `FixedStepClock.ahead` is the time not simulated yet. Shaders move what they draw by velocity times that.
-- **Automatic resolution** (`resolution-governor.ts`): goes back up if fewer pixels did not help.
+- **Automatic resolution** (`resolution-governor.ts`): goes back up if fewer pixels did not help. It reacts within a quarter of a second, since a splash is over soon, but not to a single long frame. Physics takes the same share of every second, so with slower frames it takes more of each one: that is how a splash that costs a little can halve the frame rate.
 
 ## The sea around the particles
 
@@ -105,7 +105,7 @@ For drawing, it hands over an image with colors and distances, the backdrop. `co
 - **A stream is a tank without ends.** With the `stream` option, nodes past one end of the tank are the ones at the other end, and particles come back around. Water is only driven near that seam (`drive` in `update-grid.wgsl`), which also calms the wake before it reaches the front again. Everywhere else the flow is left to the solver. Solids do not loop, so keep them away from the ends.
 - **Bulk viscosity.** Water here is slightly compressible, so a pool would ring like a spring. This damps only compression and leaves waves alone.
 - **Floating solids live on the GPU.** Whatever momentum a solid takes from the water in `update-grid.wgsl` is handed to it as force and torque. Buoyancy is not a formula, it follows from the water pressure. `ColliderSet` uploads user changes and reads poses back a few frames later.
-- **Boats have two shapes.** The water feels a simple hull and what stands on it (`boatDistance` in `collider.wgsl`). The renderer draws a detailed one with the same outline (`boat.wgsl`), because a mast is thinner than a grid cell. Every model shares one hull outline and carries its weight low and towards the stern, where the hull is fullest, so it floats level and rights itself. A hull that hits the floor is pushed at its lowest point, which levels it out.
+- **Boats have two shapes.** The water feels a simple hull and what stands on it (`boatDistance` in `collider.wgsl`). The renderer draws a detailed one with the same outline (`boat.wgsl`), because a mast is thinner than a grid cell. Every model shares one hull outline, which a catamaran has twice and slimmer, and carries its weight low and towards the stern, where the hull is fullest, so it floats level and rights itself. A hull that hits the floor is pushed at its lowest point, which levels it out.
 - **Water has a size next to solids.** Density is corrected there, because the kernel reaches into the solid. Particles stop half their spacing away from it, and every cell that a solid reaches into holds the water back. Without any of these, a solid displaces too little water and floats too low. The tests compare floating depth with Archimedes.
 - **Boats are not steered, their machines are.** A propeller gives momentum to the water behind it and the boat gets the opposite. It loses grip in the air and push at speed. A fin (rudder or keel) takes the flow that crosses it. Both act on the grid, so a rudder feels the stream of the propeller, and a boat that stands still cannot turn. A propeller needs a few cells of water around it. It belongs just under the keel, because behind a moving hull there is a hollow where it draws air, and near the floor too little water reaches it. The composite pass draws the machines from the same buffer that the solver uses (`machinery.wgsl`). The weight of a hull is where its `ballast` is, and nothing else keeps it level. Forces on a hull shrink when it reaches past the simulated window, but those of its machines do not, and water past the window counts as still. Otherwise a ship longer than the window could not move.
 - **At most one 60 Hz frame of work per frame,** unless `realTimeFps` says otherwise. A slightly slow GPU would otherwise ask itself for more and more substeps.
@@ -143,7 +143,7 @@ With `endless`, the tank itself travels too (`drift.ts`). Everything on the GPU 
 
 1. **Caustics**: draw the water height from above, blur it, and compute how the surface focuses sunlight.
 2. **Particle depth**: draw particles as spheres and keep the nearest depth.
-3. **Smoothing**: a narrow-range filter melts the spheres into one surface.
+3. **Smoothing**: a narrow-range filter melts the spheres into one surface. Up close, all but the last pass skip pixels, so the blur can be as wide as the particles need.
 4. **Thickness**: add up how much water is behind each pixel, at half resolution.
 5. **Foam**: paint foam onto the surface as soft patches with a lace texture, and spray as dots, at half resolution (`foam-pass.ts`).
 6. **Composite**: rebuild the normal, then refract, reflect, absorb and add foam. The lace is cut out of the summed density here, so thin foam is threads and thick foam is solid.
@@ -172,6 +172,7 @@ The floor and colliders are not meshes. `scene.wgsl` traces them analytically, s
 - Floating solids bounce off the tank walls but pass through each other and through fixed solids. The boat demo pushes its buoys aside itself, in `buoy.ts`.
 - Floating depth is within about a tenth of a grid cell for round solids and 10% of the height for others. Solids thinner than a few cells are unreliable.
 - Only what is on screen is reconstructed, so water hidden behind other water is not refracted.
+- The drops that a loose particle is drawn as up close are only in the picture. The flow around the particle pulls them apart, but where they start is made up.
 - Fine spray can look streaky, because the smoothing filter runs horizontally and then vertically.
 - In the sea around a `detailArea`, all waves travel at the same speed. Short ones are too fast. Those of `swell` have the right speed.
 - In an `endless` sea, solids outside the tank only follow the swell, and foam that falls out of the tank is gone.

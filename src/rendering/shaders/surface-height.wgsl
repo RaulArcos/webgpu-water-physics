@@ -12,8 +12,10 @@ fn vertexMain(
   @builtin(instance_index) instance: u32,
 ) -> HeightVertex {
   let corner = vec2f(f32(vertex & 1u), f32(vertex >> 1u)) * 2.0 - 1.0;
-  let index = drawnParticle(instance);
-  if (isParked(index) || isUnderSea(particlePosition(index))) {
+  let entry = drawnEntry(instance);
+  let index = entry & INDEX_MASK;
+  // The pieces of a particle are all in the same place here, so one is enough.
+  if (entry >> PIECE_SHIFT > 1u || isParked(index) || isUnderSea(particlePosition(index))) {
     return HeightVertex(vec4f(2.0, 2.0, 2.0, 1.0), vec2f(0.0), 0.0);
   }
   let center = drawnWaterPosition(particlePosition(index), particleVelocity(index)) - frame.tankMin;

@@ -6,7 +6,7 @@ import type { FluidSimulation } from '../simulation/fluid-simulation';
 import { colliderStructWgsl, MAX_COLLIDERS } from '../simulation/layouts';
 import { machineWgsl } from '../simulation/machinery';
 import colliderWgsl from '../simulation/shaders/collider.wgsl?raw';
-import type { Vec3 } from '../math/vec3';
+import { scale, subtract, type Vec3 } from '../math/vec3';
 import type { ResolvedAppearance } from './appearance';
 import { Caustics } from './caustics';
 import { parseColor } from './color';
@@ -56,11 +56,14 @@ const DEPTH_FORMAT = 'depth32float';
 
 /** The part of the performance options that is about drawing. */
 export type RenderPerformance = Required<
-  Pick<LivePerformanceOptions, 'surfaceScale' | 'causticsInterval' | 'reflections'>
+  Pick<LivePerformanceOptions, 'surfaceScale' | 'causticsInterval' | 'reflections' | 'largestDrop'>
 >;
 
 /** Most places in the picture that are looked at for one reflection. */
 const REFLECTION_STEPS = 40;
+
+/** One for each of the two pictures of the ripples. */
+type CompositeBindings = readonly [Bindings, Bindings];
 
 /** Textures and bind groups that depend on the canvas size. */
 interface Targets {
@@ -76,8 +79,8 @@ interface Targets {
   /** From `surface` to `scratch`, and then back. */
   readonly smooth: readonly [Draw, Draw];
   readonly smoothQuickly: readonly [Draw, Draw];
-  /** One for each of the two pictures of the ripples. */
-  readonly composite: readonly [Bindings, Bindings];
+  readonly composite: CompositeBindings;
+  readonly compositeWithoutSolids: CompositeBindings;
 }
 
 interface Pipelines {
@@ -87,6 +90,8 @@ interface Pipelines {
   readonly smooth: readonly [RenderPipeline, RenderPipeline];
   readonly smoothQuickly: readonly [RenderPipeline, RenderPipeline];
   readonly composite: RenderPipeline;
+  /** Does the same while no solid of this engine is visible, in half the time. */
+  readonly compositeWithoutSolids: RenderPipeline;
 }
 
 /**
@@ -244,12 +249,16 @@ export class WaterRenderer {
       drawPass(encoder, { target: targets.surface }, vertical);
     }
     if (foam.enabled) this.#foamPass.render(encoder, targets.foamBindings, targets.foam);
+    const { slots } = this.#simulation.colliders;
+    const composite = slots.some((collider) => collider && collider.visible !== false)
+      ? 'composite'
+      : 'compositeWithoutSolids';
     drawPass(
       encoder,
       { target: output.createView() },
       {
-        pipeline: pipelines.composite,
-        bindings: targets.composite[this.#simulation.ripples?.current ?? 0],
+        pipeline: pipelines[composite],
+        bindings: targets[composite][this.#simulation.ripples?.current ?? 0],
       },
     );
   }
@@ -306,6 +315,14 @@ export class WaterRenderer {
   #uploadFrame(camera: CameraFrame, output: GPUTexture, ahead: number): void {
     const { drawnArea, drift, config, seabed } = this.#simulation;
     const { min, max } = drawnArea;
+    const { largestDrop } = this.#performance;
+    const radius = config.particleSpacing * PARTICLE_RADIUS;
+    const splitReach =
+      largestDrop > 0 ? (radius * output.height * camera.projection[5]!) / largestDrop : 0;
+    this.#simulation.surface.setViewer(
+      scale(subtract(camera.position, config.tankOrigin), 1 / config.cellSize),
+      splitReach / config.cellSize,
+    );
     this.#frame.set(0, {
       view: camera.view,
       projection: camera.projection,
@@ -315,6 +332,7 @@ export class WaterRenderer {
       cameraUp: camera.up,
       resolution: [output.width, output.height],
       ahead,
+      splitReach,
       machineCount: this.#simulation.machinery.count,
       reflectionSteps: this.#performance.reflections ? REFLECTION_STEPS : 0,
       seaDepth: this.#simulation.sea ? this.#simulation.waterDepth : 0,
@@ -358,14 +376,14 @@ export class WaterRenderer {
     const foam = textures.createView('foam', FOAM_FORMAT, FOAM_DOWNSCALE);
 
     const frame = { buffer: this.#frameBuffer };
-    const { composite, smooth, smoothQuickly } = this.#pipelines;
+    const { composite, compositeWithoutSolids, smooth, smoothQuickly } = this.#pipelines;
     const smoothing = ([horizontal, vertical]: typeof smooth): readonly [Draw, Draw] => [
       { pipeline: horizontal, bindings: bindResources(this.#device, horizontal, [frame, surface]) },
       { pipeline: vertical, bindings: bindResources(this.#device, vertical, [frame, scratch]) },
     ];
     const { ripples } = this.#simulation;
-    const shade = (turn: 0 | 1) =>
-      bindResources(this.#device, composite, [
+    const shade = (pipeline: RenderPipeline, turn: 0 | 1) =>
+      bindResources(this.#device, pipeline, [
         frame,
         { buffer: this.#simulation.colliders.buffer },
         surface,
@@ -393,7 +411,8 @@ export class WaterRenderer {
       foamBindings: this.#foamPass.bind(surface),
       smooth: smoothing(smooth),
       smoothQuickly: smoothing(smoothQuickly),
-      composite: [shade(0), shade(1)],
+      composite: [shade(composite, 0), shade(composite, 1)],
+      compositeWithoutSolids: [shade(compositeWithoutSolids, 0), shade(compositeWithoutSolids, 1)],
     };
     return this.#targets;
   }
@@ -416,25 +435,8 @@ function createPipelines(
       constants: { directionX, directionY, isQuick },
     });
 
-  return {
-    depth: createPassPipeline(device, {
-      label: 'particle depth',
-      code: [...quadModules, particleDepthWgsl],
-      geometry: 'quads',
-      target: { format: SURFACE_FORMAT },
-      depthFormat: DEPTH_FORMAT,
-    }),
-    thickness: createPassPipeline(device, {
-      label: 'particle thickness',
-      code: [...quadModules, particleThicknessWgsl],
-      geometry: 'quads',
-      target: { format: THICKNESS_FORMAT, blend: { color: add, alpha: add } },
-      // At sea only the spray needs it, and that is never hidden. See `waterBehind`.
-      constants: { radiusScale: THICKNESS_RADIUS_SCALE, drawsHidden: hasSea ? 0 : 1 },
-    }),
-    smooth: [smoothing(1, 0, 0), smoothing(0, 1, 0)],
-    smoothQuickly: [smoothing(1, 0, 1), smoothing(0, 1, 1)],
-    composite: createPassPipeline(device, {
+  const composite = (constants: Record<string, number> = {}) =>
+    createPassPipeline(device, {
       label: 'composite',
       code: [
         FrameLayout.wgsl,
@@ -453,6 +455,32 @@ function createPipelines(
       ],
       geometry: 'fullscreen',
       target: { format: canvasFormat },
+      constants,
+    });
+
+  return {
+    depth: createPassPipeline(device, {
+      label: 'particle depth',
+      code: [...quadModules, particleDepthWgsl],
+      geometry: 'quads',
+      target: { format: SURFACE_FORMAT },
+      depthFormat: DEPTH_FORMAT,
     }),
+    thickness: createPassPipeline(device, {
+      label: 'particle thickness',
+      code: [...quadModules, particleThicknessWgsl],
+      geometry: 'quads',
+      target: { format: THICKNESS_FORMAT, blend: { color: add, alpha: add } },
+      // At sea only the spray needs it, and that is never hidden. See `waterBehind`.
+      constants: {
+        radiusScale: THICKNESS_RADIUS_SCALE,
+        drawsHidden: hasSea ? 0 : 1,
+        onlySpray: hasSea ? 1 : 0,
+      },
+    }),
+    smooth: [smoothing(1, 0, 0), smoothing(0, 1, 0)],
+    smoothQuickly: [smoothing(1, 0, 1), smoothing(0, 1, 1)],
+    composite: composite(),
+    compositeWithoutSolids: composite({ solidSlots: 0 }),
   };
 }

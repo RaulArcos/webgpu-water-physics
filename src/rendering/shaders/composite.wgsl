@@ -150,7 +150,7 @@ fn sprayAt(point: vec3f) -> f32 {
   let level = textureSampleLevel(seaMap, linearSampler, place, 0.0).g;
   let above = (point.y - frame.tankMin.y - frame.seaDepth) / frame.cellSize - level;
   // The water next to a hollow is a little higher than the average there, too.
-  return smoothstep(1.8, 3.0, above);
+  return smoothstep(SPRAY_HEIGHT.x, SPRAY_HEIGHT.y, above);
 }
 
 // The water between the particles and the floor, if that is lower. See `floorDepth`.

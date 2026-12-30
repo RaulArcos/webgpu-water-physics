@@ -40,6 +40,11 @@ export interface LivePerformanceOptions {
   sortInterval?: number;
   /** Do not draw particles that are surrounded by water. */
   skipHiddenParticles?: boolean;
+  /**
+   * Close to the camera, where loose particles would be more pixels wide than this, each is drawn as 8 smaller
+   * drops that follow the flow. 0 is never. Needs `skipHiddenParticles`.
+   */
+  largestDrop?: number;
   /** Draw everything slightly ahead, to hide that a frame rarely fits a whole number of steps. */
   smoothMotion?: boolean;
   /** Resolution of the water surface relative to the canvas, from 0.25 to 1. */
@@ -73,6 +78,7 @@ const QUALITY: ResolvedPerformance = {
   rippleDetail: 4,
   sortInterval: 16,
   skipHiddenParticles: true,
+  largestDrop: 6,
   smoothMotion: true,
   surfaceScale: 1,
   causticsInterval: 1,
@@ -109,6 +115,7 @@ const RANGES = {
   rippleDetail: [0, 8],
   sortInterval: [0, Infinity],
   surfaceScale: [0.25, 1],
+  largestDrop: [0, Infinity],
   causticsInterval: [1, Infinity],
   targetFps: [0, Infinity],
   minPixelRatio: [0.1, Infinity],

@@ -8,6 +8,9 @@ const SURFACE_OFFSET = -0.2;
 // Shares of the particles between which light turns from the map to what is drawn.
 const MERGING = vec2f(0.5, 1.0);
 
+// Cells above the sea between which water turns into loose spray.
+const SPRAY_HEIGHT = vec2f(1.8, 3.0);
+
 fn trustInDrawing(share: f32) -> f32 {
   return smoothstep(MERGING.x, MERGING.y, share);
 }

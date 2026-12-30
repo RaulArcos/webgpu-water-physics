@@ -1,5 +1,5 @@
 struct SurfaceList {
-  header: vec4u,
+  header: array<vec4u, 2>,
   particles: array<u32>,
 }
 
@@ -12,7 +12,8 @@ struct SurfaceList {
 // The thickness of the water is the sum of all particles, also the hidden ones.
 override drawsHidden = false;
 
-fn drawnParticle(instance: u32) -> u32 {
+// An entry of the list, see surface-list.wgsl.
+fn drawnEntry(instance: u32) -> u32 {
   if (drawsHidden || frame.usesSurfaceList == 0) {
     return instance;
   }

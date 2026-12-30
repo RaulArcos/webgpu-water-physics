@@ -9,7 +9,12 @@ import type { SolverOptions } from '../../src/simulation/fluid-simulation';
 import { createSimulation, device, pour, readBuffer } from './harness';
 
 const SIZE = 128;
-const FULL: RenderPerformance = { surfaceScale: 1, causticsInterval: 1, reflections: true };
+const FULL: RenderPerformance = {
+  surfaceScale: 1,
+  causticsInterval: 1,
+  reflections: true,
+  largestDrop: 12,
+};
 
 interface Setup {
   config?: Partial<SimulationOptions>;

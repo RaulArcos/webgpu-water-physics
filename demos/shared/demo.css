@@ -147,6 +147,26 @@ button {
   border-color: var(--ink);
 }
 
+/* Stands out only while there is something to apply. */
+.apply {
+  width: 100%;
+  padding: 6px 0;
+  margin: 8px 0 4px;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.apply:enabled {
+  color: var(--paper);
+  background: var(--ink);
+}
+
+.apply:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 /* Extra controls of a single demo */
 .controls {
   position: fixed;

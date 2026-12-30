@@ -43,10 +43,10 @@ fn hullParts(point: vec3f, extent: vec3f, section: HullSection, floor: f32) -> B
 
   // The sides continue above the deck as a low wall.
   let railHeight = 0.2 * extent.y;
-  let wall = 0.07 * extent.z;
+  let wall = 0.07 * extent.z * select(1.0, TWIN_WIDTH, section.offset > 0.0);
   let hull = hullDistance(point, extent, section, section.deck + railHeight);
   let inside = max(
-    max(abs(point.z) - section.halfWidth + wall, abs(point.x) - extent.x + 1.5 * wall),
+    max(besideHull(point, section) + wall, abs(point.x) - extent.x + 1.5 * wall),
     floor - point.y,
   );
   var nearest = BoatPart(max(hull, -inside), PART_HULL);
@@ -57,13 +57,16 @@ fn hullParts(point: vec3f, extent: vec3f, section: HullSection, floor: f32) -> B
 }
 
 fn boatParts(shape: u32, point: vec3f, extent: vec3f) -> BoatPart {
-  let section = hullSection(point, extent);
+  let section = hullSection(shape, point, extent);
   switch shape {
     case SHAPE_DINGHY: {
       return dinghyParts(point, extent, section);
     }
     case SHAPE_FREIGHTER: {
       return freighterParts(point, extent, section);
+    }
+    case SHAPE_CATAMARAN: {
+      return catamaranParts(point, extent, section);
     }
     default: {
       return workboatParts(point, extent, section);
@@ -89,6 +92,26 @@ fn dinghyParts(point: vec3f, extent: vec3f, section: HullSection) -> BoatPart {
     extent * vec3f(0.14, 0.025, 0.02),
   );
   return nearer(nearest, BoatPart(min(motor, tiller), PART_METAL));
+}
+
+// Two slim hulls with a wing between them, a low cockpit and an engine on each stern.
+fn catamaranParts(point: vec3f, extent: vec3f, section: HullSection) -> BoatPart {
+  var nearest = hullParts(point, extent, section, section.deck);
+  let wing = boxDistance(
+    point - extent * vec3f(-0.3, 0.1, 0.0),
+    extent * vec3f(0.55, 0.1, TWIN_OFFSET),
+  );
+  nearest = nearer(nearest, BoatPart(wing, PART_ROOF));
+  let cockpit = boxDistance(
+    point - extent * vec3f(-0.3, 0.4, 0.0),
+    extent * vec3f(0.34, 0.24, 0.24),
+  ) - 0.06 * extent.y;
+  nearest = nearer(nearest, BoatPart(cockpit, PART_METAL));
+  let motor = boxDistance(
+    vec3f(point.xy, abs(point.z)) - extent * vec3f(-0.93, 0.5, TWIN_OFFSET),
+    extent * vec3f(0.05, 0.28, 0.09),
+  ) - 0.03 * extent.y;
+  return nearer(nearest, BoatPart(motor, PART_FUNNEL));
 }
 
 const BAYS = 4;
@@ -272,7 +295,7 @@ fn boatMaterial(shape: u32, point: vec3f, extent: vec3f, paint: vec3f) -> Materi
   let height = point.y / extent.y;
   switch boatParts(shape, point, extent).part {
     case PART_HULL: {
-      let rail = hullSection(point, extent).deck / extent.y + 0.2;
+      let rail = hullSection(shape, point, extent).deck / extent.y + 0.2;
       if (height > rail - 0.07) {
         return Material(vec3f(0.20, 0.11, 0.06), 0.03);
       }

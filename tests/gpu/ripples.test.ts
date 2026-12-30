@@ -58,6 +58,21 @@ describe.skipIf(!device)('ripples', () => {
     expect(left).toBeGreaterThan(2 * right);
   });
 
+  it('start where drops fall in', async () => {
+    fillPool();
+    await run(simulation, 3);
+    const calm = await heights();
+    const [x, , z] = simulation.config.tankOrigin;
+    for (let i = 0; i < 6; i++) {
+      pour(simulation, [x + 0.5, 0.65, z + 0.7], [x + 0.56, 0.71, z + 0.76]);
+      await run(simulation, 0.1);
+    }
+    await run(simulation, 0.15);
+    const [left, right] = await heights();
+    expect(left).toBeGreaterThan(3 * calm[0]);
+    expect(left).toBeGreaterThan(2 * right);
+  });
+
   it('fade once nothing starts them', async () => {
     fillPool();
     const ball: Collider = { shape: 'sphere', position: [0, 0.35, 0], radius: 0.15 };

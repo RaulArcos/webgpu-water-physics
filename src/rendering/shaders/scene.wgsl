@@ -5,6 +5,9 @@ const SUN_DIRECTION = vec3f(0.42, 0.82, 0.38);
 const SUN_COLOR = vec3f(1.0, 0.97, 0.92);
 const NO_HIT = 1e9;
 
+// Solids to look for. 0 while none is drawn, which leaves out most of this file and makes it a lot faster.
+override solidSlots: u32 = MAX_COLLIDERS;
+
 struct SceneHit {
   distance: f32,
   // Premultiplied. Transparent where the ray leaves the scene.
@@ -139,7 +142,7 @@ fn shadeMaterial(
 fn sunlight(point: vec3f, normal: vec3f) -> f32 {
   let sun = normalize(SUN_DIRECTION);
   let origin = point + normal * frame.cellSize * 0.05;
-  for (var i = 0u; i < MAX_COLLIDERS; i++) {
+  for (var i = 0u; i < solidSlots; i++) {
     if (mayHit(i, origin, sun) && intersectCollider(worldCollider(i), origin, sun) < NO_HIT) {
       return 0.0;
     }
@@ -211,7 +214,7 @@ fn traceScene(origin: vec3f, direction: vec3f, travelled: f32) -> SceneHit {
   let entry = origin + direction * start;
   var nearest: u32 = MAX_COLLIDERS;
   var isFlat = false;
-  for (var i = 0u; i < select(0u, MAX_COLLIDERS, tank.far > start); i++) {
+  for (var i = 0u; i < select(0u, solidSlots, tank.far > start); i++) {
     if (!mayHit(i, origin, direction)) {
       continue;
     }

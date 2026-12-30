@@ -56,4 +56,6 @@ export const FrameLayout = defineStruct('Frame', {
   reflectionSteps: 'u32',
   /** Cells that the picture of the ripples covers along x and z, or 0 without ripples. */
   rippleCells: 'vec2f',
+  /** Metres from the camera up to which loose particles are drawn in pieces. */
+  splitReach: 'f32',
 });

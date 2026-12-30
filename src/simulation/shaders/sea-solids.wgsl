@@ -117,18 +117,21 @@ fn liftOf(collider: Collider) -> Lift {
   for (var station = 0; station < STATIONS; station++) {
     for (var level = 0; level < LEVELS; level++) {
       let place = vec3f((vec2f(vec2i(station, level)) + 0.5) * size - extent.xy, 0.0);
+      // Of the solid on either side: half the width of a single hull, or all of the one that is there.
       var halfWidth = extent.z;
+      var aside = 0.0;
       if (isHull) {
-        let section = hullSection(place, extent);
+        let section = hullSection(collider.shape, place, extent);
+        aside = section.offset;
         halfWidth = section.halfWidth * saturate((section.deck - place.y) / size.y + 0.5);
       }
       // No particles press on what is below the gap.
       let unfelt = select(0.0, saturate((collider.keelGap - extent.y - place.y) / size.y + 0.5),
         collider.keelGap > 0.0);
-      let water = params.restDensity * size.x * size.y * halfWidth;
+      let water = params.restDensity * size.x * size.y * halfWidth * select(1.0, 2.0, aside > 0.0);
       for (var side = -1.0; side < 2.0; side += 2.0) {
         // At this distance from the middle, it resists a tilt as much as the whole piece does.
-        let arm = rotate(collider.rotation, vec3f(place.xy, side * 0.57735 * halfWidth));
+        let arm = rotate(collider.rotation, vec3f(place.xy, side * length(vec2f(aside, 0.57735 * halfWidth))));
         let point = collider.center + arm;
         let submerged = saturate((params.waterDepth - point.y) / (size.y * upright) + 0.5);
         let calm = max(shareAtSea(point.xz, size.x), collider.stillness);

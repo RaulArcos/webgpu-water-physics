@@ -57,7 +57,8 @@ export async function runDemo(demo: Demo): Promise<void> {
     panel.watch(water);
     if (isPicked) return;
     checkSpeed(water, settings.particles, (particles) => {
-      if (isPicked) return;
+      // Not while someone is busy with the settings.
+      if (isPicked || panel.isWaiting) return;
       panel.setParticles(particles);
       void restart();
     });

@@ -118,8 +118,11 @@ export const BUCKET_PROFILE = [
   [0.03, 0.2],
 ] as const;
 
-/** `dinghy` is a small open boat, and `freighter` a cargo ship with containers. */
-export type BoatModel = 'dinghy' | 'workboat' | 'freighter';
+/**
+ * `dinghy` is a small open boat, `freighter` a cargo ship with containers, and `catamaran` a fast boat on two
+ * slim hulls.
+ */
+export type BoatModel = 'dinghy' | 'workboat' | 'freighter' | 'catamaran';
 
 /** A boat with its bow towards +X. */
 export interface BoatCollider extends ColliderBase {
@@ -145,6 +148,7 @@ export const SHAPE_IDS = {
   freighter: 5,
   bucket: 7,
   container: 8,
+  catamaran: 9,
 } as const;
 
 export function shapeId(collider: Collider): number {
@@ -158,6 +162,7 @@ const BOAT_FILLS: Readonly<Record<BoatModel, number>> = {
   dinghy: 0.3,
   workboat: 0.36,
   freighter: 0.41,
+  catamaran: 0.23,
 };
 
 const boatModel = ({ model = 'workboat' }: BoatCollider): BoatModel => model;

@@ -66,6 +66,9 @@ export class Panel {
   readonly #stats = new Map<string, HTMLElement>();
   readonly #refreshers: (() => void)[] = [];
   readonly #performance: PerformanceControls;
+  /** Settings that need a new simulation wait for it. */
+  readonly #apply: HTMLButtonElement;
+  #hasNewCount = false;
   #water: Water | null = null;
   #frames = 0;
   #since = performance.now();
@@ -91,9 +94,22 @@ export class Panel {
     root.append(this.#createColorField(callbacks.onChange));
 
     this.#performance = new PerformanceControls(this.settings.performance, () => {
-      callbacks.onChange(this.settings, 'performance');
+      this.#apply.disabled = false;
     });
     root.append(this.#performance.root);
+
+    this.#apply = element('button', {
+      type: 'button',
+      className: 'apply',
+      textContent: 'Apply',
+      disabled: true,
+    });
+    this.#apply.addEventListener('click', () => {
+      this.#apply.disabled = true;
+      callbacks.onChange(this.settings, this.#hasNewCount ? 'particles' : 'performance');
+      this.#hasNewCount = false;
+    });
+    root.append(this.#apply);
 
     const reset = element('button', { type: 'button', textContent: 'Reset settings' });
     reset.addEventListener('click', () => {
@@ -101,6 +117,8 @@ export class Panel {
       Object.assign(this.settings, rest);
       Object.assign(this.settings.performance, performance);
       this.#refreshers.forEach((refresh) => refresh());
+      this.#apply.disabled = true;
+      this.#hasNewCount = false;
       callbacks.onChange(this.settings, null);
     });
     const restart = element('button', { type: 'button', textContent: 'Restart water' });
@@ -109,6 +127,11 @@ export class Panel {
     actions.append(restart, reset);
     root.append(actions);
     document.body.append(root);
+  }
+
+  /** Whether there are settings that wait to be applied. */
+  get isWaiting(): boolean {
+    return !this.#apply.disabled;
   }
 
   /** Points the stats at a new simulation. */
@@ -162,13 +185,14 @@ export class Panel {
     refresh();
     this.#refreshers.push(refresh);
 
-    // A new particle count rebuilds the simulation, so wait until the slider is released.
-    const applyOn = key === 'particles' ? 'change' : 'input';
     input.addEventListener('input', () => {
       this.settings[key] = toValue(Number(input.value) / SLIDER_STEPS);
       output.textContent = slider.format(this.settings[key]);
+      if (key === 'particles') {
+        this.#hasNewCount = true;
+        this.#apply.disabled = false;
+      } else onChange(this.settings, key);
     });
-    input.addEventListener(applyOn, () => onChange(this.settings, key));
     return field(slider.label, output, input);
   }
 

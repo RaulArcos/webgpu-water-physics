@@ -16,6 +16,7 @@ export type {
 export type { InteractionOptions } from './interaction/pointer-controls';
 export { rotateVector, rotationAround, type Quaternion } from './math/quaternion';
 export type { Vec3 } from './math/vec3';
+export { resolvePerformance } from './performance';
 export type {
   LivePerformanceOptions,
   PerformanceOptions,

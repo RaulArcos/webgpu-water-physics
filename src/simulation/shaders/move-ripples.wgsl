@@ -1,8 +1,9 @@
 // Waves too short for the grid, as heights on top of the surface of the particles.
 //
-// The water carries them along, and they spread by the wave equation. Two things start them: a hull that
-// pushes water aside faster than the grid shows, and eddies smaller than a cell, which lift and lower the
-// surface where the flow shears. Those cannot be known one by one, only how strong they are.
+// The water carries them along, and they spread by the wave equation. Three things start them: a hull that
+// pushes water aside faster than the grid shows, eddies smaller than a cell, which lift and lower the
+// surface where the flow shears, and drops that fall back in. Eddies and drops cannot be known one by one,
+// only how strong they are.
 //
 // The picture wraps around like the grid, so nothing has to move when the window does.
 
@@ -31,6 +32,8 @@ const EDDIES = 0.8;
 const STRONG_EDDY = 0.2;
 // Texels that an eddy covers.
 const EDDY_SIZE = 3.0;
+// Cells of water below the surface that a drop has to push down.
+const HIT_DEPTH = 0.4;
 // Steeper ones would break.
 const HIGHEST = 0.2;
 // Cells at the open sides of the window in which they fade out.
@@ -161,6 +164,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   // In cells per second.
   let eddies = EDDIES * 0.5 * length(vec4f(shearX.xz, shearZ.xz)) / params.timeStep;
   height += eddies * min(eddies / (STRONG_EDDY * speed), 1.0) * elapsed * eddyAt(vec2f(id.xy));
+
+  // Drops give what they fall with to the water that they hit. What they push down comes up next to it, so all
+  // of it together does not change the level.
+  let share = eddyAt(vec2f(id.xy) + 0.5 * EDDY_SIZE);
+  rate -= share * flow.y * f32(params.substeps) / params.timeStep / HIT_DEPTH;
 
   let lift = hullLift(vec3f(place.x, flow.w, place.y), flow.xyz);
   if (lift < 0.0) {
