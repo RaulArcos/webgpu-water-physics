@@ -70,6 +70,8 @@ export class Sea {
   #bedsAreOld = true;
   readonly #layBeds: Stage;
   readonly #moveWindow: Stage;
+  /** One number. See move-window.wgsl. */
+  readonly #arrivals: GPUBuffer;
   readonly #takeOver: Stage;
   readonly #moveFlows: Stage;
   readonly #moveHeights: Stage;
@@ -103,6 +105,7 @@ export class Sea {
     this.columns = createBuffer('water columns', this.#columnCount * COLUMN_BYTES);
     this.heights = createBuffer('sea heights', this.#cellCount * HEIGHT_BYTES);
     this.flows = createBuffer('sea flows', this.#cellCount * FLOW_BYTES);
+    this.#arrivals = createBuffer('arrivals', Uint32Array.BYTES_PER_ELEMENT);
     this.#beds = createBuffer('sea beds', this.#cellCount * BED_BYTES);
     this.swells = device.createBuffer({
       label: 'swells',
@@ -129,7 +132,7 @@ export class Sea {
       device,
       'move window',
       [...common, format.wgsl, format.storeWgsl, colliderStructWgsl, colliderWgsl, moveWindowWgsl],
-      [params, particles, beds, colliders],
+      [params, particles, beds, colliders, this.#arrivals],
     );
     this.#takeOver = createStage(
       device,
@@ -214,6 +217,11 @@ export class Sea {
     this.#bedsAreOld = false;
   }
 
+  /** Call when the window has moved, before `moveWindow`. */
+  expectArrivals(encoder: GPUCommandEncoder): void {
+    encoder.clearBuffer(this.#arrivals);
+  }
+
   /** Call when the window has moved, before anything else reads the particles. */
   moveWindow(pass: GPUComputePassEncoder, particleCount: number): void {
     runStage(pass, this.#takeOver, this.#cellCount);
@@ -252,7 +260,14 @@ export class Sea {
 
   destroy(): void {
     const { heights, flows } = this;
-    for (const buffer of [this.#columnSums, this.columns, heights, flows, this.#beds]) {
+    for (const buffer of [
+      this.#columnSums,
+      this.columns,
+      heights,
+      flows,
+      this.#beds,
+      this.#arrivals,
+    ]) {
       buffer.destroy();
     }
     this.#tide?.buffer.destroy();

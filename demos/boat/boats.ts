@@ -12,9 +12,11 @@ export interface BoatType {
   readonly thrust: number;
   /** An outboard motor turns the whole propeller. */
   readonly steering: 'rudder' | 'outboard';
+  /** Two are side by side, with a rudder behind each. */
+  readonly propellers: 1 | 2;
   /** Metres. */
   readonly propellerRadius: number;
-  /** m² */
+  /** m² of all rudders together. */
   readonly rudderArea: number;
   /** m² */
   readonly keelArea: number;
@@ -29,6 +31,7 @@ export const BOATS: Readonly<Record<string, BoatType>> = {
     color: '#a5402d',
     thrust: 130,
     steering: 'outboard',
+    propellers: 1,
     propellerRadius: 0.13,
     rudderArea: 0,
     keelArea: 0.02,
@@ -40,6 +43,7 @@ export const BOATS: Readonly<Record<string, BoatType>> = {
     color: '#1f4e6b',
     thrust: 300,
     steering: 'rudder',
+    propellers: 1,
     propellerRadius: 0.18,
     rudderArea: 0.08,
     keelArea: 0.03,
@@ -52,7 +56,8 @@ export const BOATS: Readonly<Record<string, BoatType>> = {
     color: '#2b3a42',
     thrust: 480,
     steering: 'rudder',
-    propellerRadius: 0.2,
+    propellers: 2,
+    propellerRadius: 0.15,
     rudderArea: 0.13,
     keelArea: 0.06,
   },

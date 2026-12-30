@@ -56,6 +56,7 @@ const CHOICES: readonly Choice[] = [
     restarts: true,
   },
   { key: 'compactParticles', label: 'Compact particles', options: ON_OFF, restarts: true },
+  { key: 'keepSwirls', label: 'Longer wakes', options: ON_OFF, restarts: true },
   { key: 'liveFoamOnly', label: 'Skip unused foam', options: ON_OFF, restarts: true },
   {
     key: 'maxFoam',
@@ -64,6 +65,16 @@ const CHOICES: readonly Choice[] = [
       ['8k', 2 ** 13],
       ['32k', 2 ** 15],
       ['262k', 2 ** 18],
+    ],
+    restarts: true,
+  },
+  {
+    key: 'rippleDetail',
+    label: 'Ripples',
+    options: [
+      ['None', 0],
+      ['Coarse', 2],
+      ['Fine', 4],
     ],
     restarts: true,
   },
@@ -97,6 +108,7 @@ const CHOICES: readonly Choice[] = [
       ['Every 4 frames', 4],
     ],
   },
+  { key: 'reflections', label: 'Reflections', options: ON_OFF },
   {
     key: 'targetFps',
     label: 'Lower resolution below',

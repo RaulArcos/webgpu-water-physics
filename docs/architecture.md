@@ -44,6 +44,15 @@ A frame runs as many substeps as fit in the elapsed time (`FixedStepClock`).
 
 They are stored in a ring of `maxFoam`, where new ones replace the oldest. With `liveFoamOnly`, a list of those alive decides how much both the stages and the renderer do, through indirect dispatches and draws. With `appearance.foam` at 0, neither the stages nor the foam pass run.
 
+## Ripples
+
+`ripples.ts` adds the waves that are too short for the grid. Like foam, they follow the water and never push it, so they only change how it looks. Two stages run once per frame:
+
+1. **`find-flow.wgsl`**: velocity and height of the water at its surface, for every column of the grid.
+2. **`move-ripples.wgsl`**: a picture of heights with `rippleDetail` texels per cell. The flow carries it along, and it spreads by the wave equation. Hulls that push water aside start ripples, and so do eddies smaller than a cell. How strong those are follows from the shear in the flow. Where exactly they rise is random, because the grid cannot know it.
+
+The picture wraps around like the grid, so nothing moves when the window does. Being carried along a little in every frame would blur it within a few of them, which is why it is sampled with Catmull-Rom. The composite pass adds the slopes to the normal, and fades them out where they get smaller than a pixel and at the edge of the window.
+
 ## Making it faster
 
 `performance.ts` holds every option and the presets. Each one works alone, and none is needed for the water to be right.
@@ -64,7 +73,8 @@ With `detailArea`, `config.gridSize` is a window that moves through a larger tan
 - **Water at rest stays at rest.** Water that comes in is never quite in balance, least of all on a slope or around a hull. It used to ripple inside a square while the sea around it was flat. Now every column knows whether something has disturbed it (`unrest`, in `sum-columns.wgsl` and `sea-columns.wgsl`): a solid that moves, water that falls in, ground that was dug away, or a wave from the column next to it. Until then `calm.wgsl` holds its velocity back, it makes no foam, and its flow and level do not count as waves. All of this is only for seas with land. Without a `seabed`, water comes in well enough balanced, and everything counts as disturbed.
 - Undisturbed water is drawn as sea, like the water outside. So what one could see is the edge of the disturbance and not that of the window, and that is a wake.
 - Particles cannot fill a slope exactly, so each column measures its level from where it stands at rest (`rest`). Without that, the waterline of a flat beach would move by metres when the window gets there.
-- Water slips down slopes. Particles that come back in keep the place across the window that they had, so along a coast more and more of them would end up inside of the land. Where the edge of the window crosses a shore, they come back in at a place of their own instead (`homeOf` in `move-window.wgsl`).
+- Water slips down slopes, so along a coast more or fewer particles leave the window than its new part holds, and always the same ones. They take evenly packed places in the order they come, and those that are left when it is full wait below the floor (`arrive` in `move-window.wgsl`). With places of their own, some columns got nearly twice as much water as they hold, and it burst. With places that are only even on average, every strip had the same bumps, which looked like a grid.
+- When the window jumps, for example to another boat, all particles are placed afresh. Keeping those that are in both places would put too many of them in some columns and too few in others, and the water would burst.
 - A floating solid in undisturbed water is carried by the buoyancy formula, as outside. The particles take over within a second once something moves (`stillness`).
 - Towards the open sides of the window, the particles count less and the sea counts more (`particleShare`). The sea takes over the height and flow that the particles give up, so waves carry on. Where the window touches the tank, its side is a wall.
 - At the border, both surfaces are drawn. The sea comes up through the particles while they dive under it (`DIVE` and `SINK` in the shaders), which hides where one ends.
@@ -73,6 +83,12 @@ With `detailArea`, `config.gridSize` is a window that moves through a larger tan
 - This goes one way. Waves of the sea lift and tilt the particles when drawn (`seaMap`), but the solver does not feel them.
 - `squashedDepth` tells how high the particles stand under their own weight, so both surfaces meet.
 - Solids are pushed by the particles inside the window and by a buoyancy formula outside it, blended at the edge.
+
+### Swirls
+
+A particle carries its velocity and how that changes around it (`affine`). What bends more than that is lost on every trip to the grid and back, which wears down small swirls within a second. With `keepSwirls` a particle also carries the twist of the velocity, the three terms in xy, yz and zx (`twist` in `particle-format.ts`). The terms in x², y² and z² would keep even more, but with them a deep pool never came to rest.
+
+Compact particles store their density relative to that at rest. A half float is most exact near zero, and any error there would keep still water moving.
 
 ## Extensions
 
@@ -91,7 +107,7 @@ For drawing, it hands over an image with colors and distances, the backdrop. `co
 - **Floating solids live on the GPU.** Whatever momentum a solid takes from the water in `update-grid.wgsl` is handed to it as force and torque. Buoyancy is not a formula, it follows from the water pressure. `ColliderSet` uploads user changes and reads poses back a few frames later.
 - **Boats have two shapes.** The water feels a simple hull and what stands on it (`boatDistance` in `collider.wgsl`). The renderer draws a detailed one with the same outline (`boat.wgsl`), because a mast is thinner than a grid cell. Every model shares one hull outline and carries its weight low and towards the stern, where the hull is fullest, so it floats level and rights itself. A hull that hits the floor is pushed at its lowest point, which levels it out.
 - **Water has a size next to solids.** Density is corrected there, because the kernel reaches into the solid. Particles stop half their spacing away from it, and every cell that a solid reaches into holds the water back. Without any of these, a solid displaces too little water and floats too low. The tests compare floating depth with Archimedes.
-- **Boats are not steered, their machines are.** A propeller gives momentum to the water behind it and the boat gets the opposite. It loses grip in the air and push at speed. A fin (rudder or keel) takes the flow that crosses it. Both act on the grid, so a rudder feels the stream of the propeller, and a boat that stands still cannot turn. A propeller needs a few cells of water around it. It belongs just under the keel, because behind a moving hull there is a hollow where it draws air, and near the floor too little water reaches it. The composite pass draws the machines from the same buffer that the solver uses (`machinery.wgsl`). Forces on a hull shrink when it reaches past the simulated window, but those of its machines do not, and water past the window counts as still. Otherwise a ship longer than the window could not move.
+- **Boats are not steered, their machines are.** A propeller gives momentum to the water behind it and the boat gets the opposite. It loses grip in the air and push at speed. A fin (rudder or keel) takes the flow that crosses it. Both act on the grid, so a rudder feels the stream of the propeller, and a boat that stands still cannot turn. A propeller needs a few cells of water around it. It belongs just under the keel, because behind a moving hull there is a hollow where it draws air, and near the floor too little water reaches it. The composite pass draws the machines from the same buffer that the solver uses (`machinery.wgsl`). The weight of a hull is where its `ballast` is, and nothing else keeps it level. Forces on a hull shrink when it reaches past the simulated window, but those of its machines do not, and water past the window counts as still. Otherwise a ship longer than the window could not move.
 - **At most one 60 Hz frame of work per frame,** unless `realTimeFps` says otherwise. A slightly slow GPU would otherwise ask itself for more and more substeps.
 - **Speed of sound.** Real water would need far smaller timesteps. We use a much slower one, which lets a deep pool compress by a few percent.
 
@@ -133,6 +149,8 @@ With `endless`, the tank itself travels too (`drift.ts`). Everything on the GPU 
 6. **Composite**: rebuild the normal, then refract, reflect, absorb and add foam. The lace is cut out of the summed density here, so thin foam is threads and thick foam is solid.
 
 `traceScene` looks for the nearest hit first and shades it once at the end. Shading inside the search nests the shadow loop in it, and the shader compiler on Windows then needs about 30 seconds instead of 11 the first time a page is opened.
+
+**Reflections** (`reflections.wgsl`) come from two places. Solids of this engine are traced like everything else. What an extension has drawn is only known as an image with distances, so a ray is followed across the screen until it passes behind something there. What is off the screen or hidden cannot be found that way, and the sky takes its place. All rays of a pixel go through one loop around `traceScene`. The compiler on Windows copies a function to every place that calls it, and with three copies it took more than twice as long.
 
 With `floorDepth` the floor is drawn below the one of the solver. `composite.wgsl` fills the gap with a box of still water: it has flat sides, and its depth is added to that of the particles.
 

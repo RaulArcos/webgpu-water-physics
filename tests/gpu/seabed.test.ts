@@ -55,7 +55,8 @@ describe.skipIf(!device)('land in an endless sea', () => {
 
     await sail(4.2, 0);
     const atSea = await readHeights();
-    expect(atSea.filter(({ y }) => y < 0).length / particleCount).toBeLessThan(0.02);
+    // Some wait below the floor until there is room for them.
+    expect(atSea.filter(({ y }) => y < 0).length / particleCount).toBeLessThan(0.04);
   });
 
   it('is a wall for the waves of the sea', async () => {

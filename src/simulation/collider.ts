@@ -65,7 +65,13 @@ interface ColliderBase {
    * water really presses on the rest. Needs a `detailArea`. Defaults to 0.
    */
   readonly keelGap?: number;
-  /** Only on floating solids. All of them together can have 32 propellers and fins. */
+  /**
+   * Where its weight sits, in metres from its centre along its own axes. Low weight turns a tilted
+   * solid upright again, and weight further aft raises the bow. Boats have it low by default, and
+   * everything else in the middle.
+   */
+  readonly ballast?: Vec3;
+  /** Only on floating solids. All of them together can have 64 propellers and fins. */
   propellers?: readonly Propeller[];
   /** Rudders and keels. Only on floating solids. */
   fins?: readonly Fin[];
@@ -172,6 +178,18 @@ export function colliderExtent(collider: Collider): Vec3 {
   if (collider.shape === 'sphere') return [collider.radius, collider.radius, collider.radius];
   const [x, y, z] = collider.size;
   return [x / 2, y / 2, z / 2];
+}
+
+/** How far below and behind its middle a boat has its weight, relative to half its height and length. */
+const BOAT_BALLAST = { depth: 0.7, aft: 0.21 } as const;
+
+/** Where the weight sits, in metres from the centre. */
+export function ballastOf(collider: Collider): Vec3 {
+  if (collider.ballast) return collider.ballast;
+  if (collider.shape !== 'boat') return [0, 0, 0];
+  const [length, height] = colliderExtent(collider);
+  // The hull is fuller at the stern, so its lift acts there too.
+  return [-BOAT_BALLAST.aft * length, -BOAT_BALLAST.depth * height, 0];
 }
 
 export interface MassProperties {

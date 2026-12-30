@@ -25,6 +25,7 @@ import {
 import { createSeaDraw, endlessReach } from './sea-surface';
 import boatWgsl from './shaders/boat.wgsl?raw';
 import machineryWgsl from './shaders/machinery.wgsl?raw';
+import reflectionsWgsl from './shaders/reflections.wgsl?raw';
 import cameraRayWgsl from './shaders/camera-ray.wgsl?raw';
 import compositeWgsl from './shaders/composite.wgsl?raw';
 import fullscreenWgsl from './shaders/fullscreen.wgsl?raw';
@@ -55,8 +56,11 @@ const DEPTH_FORMAT = 'depth32float';
 
 /** The part of the performance options that is about drawing. */
 export type RenderPerformance = Required<
-  Pick<LivePerformanceOptions, 'surfaceScale' | 'causticsInterval'>
+  Pick<LivePerformanceOptions, 'surfaceScale' | 'causticsInterval' | 'reflections'>
 >;
+
+/** Most places in the picture that are looked at for one reflection. */
+const REFLECTION_STEPS = 40;
 
 /** Textures and bind groups that depend on the canvas size. */
 interface Targets {
@@ -72,7 +76,8 @@ interface Targets {
   /** From `surface` to `scratch`, and then back. */
   readonly smooth: readonly [Draw, Draw];
   readonly smoothQuickly: readonly [Draw, Draw];
-  readonly composite: Bindings;
+  /** One for each of the two pictures of the ripples. */
+  readonly composite: readonly [Bindings, Bindings];
 }
 
 interface Pipelines {
@@ -98,11 +103,13 @@ export class WaterRenderer {
   readonly #colors = new Float32Array(MAX_COLLIDERS * 4);
   readonly #frameBuffer: GPUBuffer;
   readonly #colorBuffer: GPUBuffer;
-  /** Stands in for the sea when there is none. */
-  readonly #noSea: GPUTexture;
+  /** Stands in for the sea and the ripples when there are none. */
+  readonly #noTexture: GPUTexture;
   readonly #seaMap: GPUTextureView;
   readonly #sea: Draw | null;
   readonly #sampler: GPUSampler;
+  /** Goes on with the other side at the edges. */
+  readonly #wrapping: GPUSampler;
   readonly #pipelines: Pipelines;
   readonly #depthBindings: Bindings;
   readonly #thicknessBindings: Bindings;
@@ -136,16 +143,22 @@ export class WaterRenderer {
     this.#frameBuffer = uniformBuffer('frame', FrameLayout.size);
     this.#colorBuffer = uniformBuffer('collider colors', this.#colors.byteLength);
     this.#sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+    this.#wrapping = device.createSampler({
+      magFilter: 'linear',
+      minFilter: 'linear',
+      addressModeU: 'repeat',
+      addressModeV: 'repeat',
+    });
     this.#setConstants();
     this.setAppearance(appearance);
 
-    this.#noSea = device.createTexture({
-      label: 'no sea',
+    this.#noTexture = device.createTexture({
+      label: 'no texture',
       size: [1, 1],
       format: 'rgba16float',
       usage: GPUTextureUsage.TEXTURE_BINDING,
     });
-    this.#seaMap = (simulation.sea?.map ?? this.#noSea).createView();
+    this.#seaMap = (simulation.sea?.map ?? this.#noTexture).createView();
     const sea: SeaInputs = {
       map: this.#seaMap,
       sampler: this.#sampler,
@@ -234,14 +247,17 @@ export class WaterRenderer {
     drawPass(
       encoder,
       { target: output.createView() },
-      { pipeline: pipelines.composite, bindings: targets.composite },
+      {
+        pipeline: pipelines.composite,
+        bindings: targets.composite[this.#simulation.ripples?.current ?? 0],
+      },
     );
   }
 
   destroy(): void {
     this.#frameBuffer.destroy();
     this.#colorBuffer.destroy();
-    this.#noSea.destroy();
+    this.#noTexture.destroy();
     this.#caustics.destroy();
     this.#foamPass.destroy();
     this.#emptyTextures.destroy();
@@ -270,12 +286,13 @@ export class WaterRenderer {
 
   /** Fills in the part of the frame uniforms that never changes. */
   #setConstants(): void {
-    const { tank, tankOrigin, cellSize, particleSpacing, sea } = this.#simulation.config;
+    const { tank, tankOrigin, cellSize, gridSize, particleSpacing, sea } = this.#simulation.config;
     const tankMax: Vec3 = [tank.width / 2, tank.height, tank.depth / 2];
     const isEndless = sea?.isEndless ?? false;
     const particleRadius = particleSpacing * PARTICLE_RADIUS;
     this.#frame.set(0, {
       particleRadius,
+      rippleCells: this.#simulation.ripples ? [gridSize[0], gridSize[2]] : [0, 0],
       cellSize,
       thicknessScale: particleSpacing ** 3 / ((4 / 3) * Math.PI * particleRadius ** 3),
       tankMin: tankOrigin,
@@ -299,6 +316,7 @@ export class WaterRenderer {
       resolution: [output.width, output.height],
       ahead,
       machineCount: this.#simulation.machinery.count,
+      reflectionSteps: this.#performance.reflections ? REFLECTION_STEPS : 0,
       seaDepth: this.#simulation.sea ? this.#simulation.waterDepth : 0,
       usesSurfaceList: this.#simulation.surfaceIsCurrent ? 1 : 0,
       windowMin: [min[0] - drift[0], min[1] - drift[2]],
@@ -345,19 +363,9 @@ export class WaterRenderer {
       { pipeline: horizontal, bindings: bindResources(this.#device, horizontal, [frame, surface]) },
       { pipeline: vertical, bindings: bindResources(this.#device, vertical, [frame, scratch]) },
     ];
-    this.#targets = {
-      textures,
-      surfaceScale,
-      backdrop,
-      surface,
-      scratch,
-      depth,
-      thickness,
-      foam,
-      foamBindings: this.#foamPass.bind(surface),
-      smooth: smoothing(smooth),
-      smoothQuickly: smoothing(smoothQuickly),
-      composite: bindResources(this.#device, composite, [
+    const { ripples } = this.#simulation;
+    const shade = (turn: 0 | 1) =>
+      bindResources(this.#device, composite, [
         frame,
         { buffer: this.#simulation.colliders.buffer },
         surface,
@@ -370,7 +378,22 @@ export class WaterRenderer {
         backdrop.color,
         backdrop.distance,
         { buffer: this.#simulation.machinery.buffer },
-      ]),
+        (ripples?.textures[turn] ?? this.#noTexture).createView(),
+        this.#wrapping,
+      ]);
+    this.#targets = {
+      textures,
+      surfaceScale,
+      backdrop,
+      surface,
+      scratch,
+      depth,
+      thickness,
+      foam,
+      foamBindings: this.#foamPass.bind(surface),
+      smooth: smoothing(smooth),
+      smoothQuickly: smoothing(smoothQuickly),
+      composite: [shade(0), shade(1)],
     };
     return this.#targets;
   }
@@ -425,6 +448,7 @@ function createPipelines(
         machineryWgsl,
         sceneWgsl,
         mergingWgsl,
+        reflectionsWgsl,
         compositeWgsl,
       ],
       geometry: 'fullscreen',

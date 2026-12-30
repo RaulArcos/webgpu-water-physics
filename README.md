@@ -91,7 +91,7 @@ water.colliders.push({
 });
 ```
 
-Its `position` and `rotation` follow the simulation, so you can read them back.
+Its `position` and `rotation` follow the simulation, so you can read them back. `ballast` moves its weight, in metres from its middle: lower makes it stiffer, and further back raises the bow.
 
 Give it a propeller and a rudder and it becomes a boat you can drive. Both push the real water, so there is a wash behind it, it cannot steer while it stands still, and it does nothing with its propeller in the air.
 
@@ -104,7 +104,7 @@ propeller.thrust = -30; // reverse
 rudder.normal = [-0.5, 0, 0.87]; // 30 degrees to the left
 ```
 
-Both are drawn as well. Put the propeller low, just under the keel at the stern: a moving hull leaves a hollow behind it, and a propeller in there draws air. It also needs water below it, so give a boat a sea that is deeper than its propeller reaches. `demos/boat/machinery.ts` has a complete example.
+Both are drawn as well. Put the propeller low, just under the keel at the stern: a moving hull leaves a hollow behind it, and a propeller in there draws air. It also needs water below it, so give a boat a sea that is deeper than its propeller reaches. A boat can have several of each, up to 64 in one tank: with two propellers that work against each other it turns on the spot. `demos/boat/machinery.ts` has a complete example.
 
 `force` and `torque` push or turn a solid directly, in newtons and newton metres. Assign a new array to change them.
 
@@ -163,13 +163,16 @@ await createWater(canvas, { performance: { preset: 'speed', surfaceScale: 1 } })
 | `stepSize`              | `0.5`     | `0.6`      | `0.65`    | Length of a physics step. Longer is faster, 0.7 is the limit |
 | `maxWaterDepth`         | `'tank'`  | `'tank'`   | `'water'` | Deepest water to expect, or a number of metres               |
 | `compactParticles`      | `false`   | `true`     | `true`    | 48 bytes per particle instead of 80                          |
+| `keepSwirls`            | `true`    | `true`     | `false`   | Swirls and wakes last several times longer. 16 bytes more    |
 | `maxFoam`               | 262,144   | 262,144    | 32,768    | Most foam particles                                          |
 | `liveFoamOnly`          | `true`    | `true`     | `true`    | Skip foam slots that are empty                               |
+| `rippleDetail`          | `4`       | `4`        | `4`       | Ripples along each side of a grid cell, up to 8. 0 is none   |
 | `sortInterval` *        | `16`      | `16`       | `16`      | Frames between sorting particles by position. 0 is never     |
 | `skipHiddenParticles` * | `true`    | `true`     | `true`    | Do not draw particles deep inside the water                  |
 | `smoothMotion` *        | `true`    | `true`     | `true`    | Slide everything between physics steps                       |
 | `surfaceScale` *        | `1`       | `1`        | `0.5`     | Resolution of the water surface, 0.25 to 1                   |
 | `causticsInterval` *    | `1`       | `2`        | `2`       | Frames between updates of the light on the floor             |
+| `reflections` *         | `true`    | `true`     | `false`   | Mirror boats, machines and the shore, not only the sky       |
 | `targetFps` *           | `0`       | `0`        | `30`      | Lower the resolution when the frame rate is below this       |
 | `minPixelRatio` *       | `0.75`    | `0.75`     | `0.75`    | Lowest resolution `targetFps` may use                        |
 

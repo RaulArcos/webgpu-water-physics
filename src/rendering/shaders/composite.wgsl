@@ -12,6 +12,8 @@
 // Solid things drawn by an extension, and how far away they are along the ray. 0 is nothing there.
 @group(0) @binding(9) var backdropColor: texture_2d<f32>;
 @group(0) @binding(10) var backdropDistance: texture_2d<f32>;
+@group(0) @binding(12) var ripples: texture_2d<f32>;
+@group(0) @binding(13) var wrapping: sampler;
 
 const AIR_TO_WATER = 1.0 / 1.333;
 const REFLECTANCE_AT_NORMAL = 0.02;
@@ -71,6 +73,21 @@ fn mergeWithSea(normal: vec3f, point: vec3f) -> Merged {
   let trust = max(particles, smoothstep(0.0, MERGED_REACH, outside));
   let merged = normalize(vec3f(-slope.x, 1.0, -slope.y));
   return Merged(normalize(mix(merged, normal, trust)), particles);
+}
+
+// Adds the slope of waves that are too short for the particles, see move-ripples.wgsl.
+fn withRipples(normal: vec3f, point: vec3f, rayLength: f32) -> vec3f {
+  let nearParticles = all(point.xz > frame.windowMin) && all(point.xz < frame.windowMax);
+  if (frame.rippleCells.x == 0.0 || !nearParticles || normal.y < 0.2) {
+    return normal;
+  }
+  let cell = (point.xz - frame.tankMin.xz) / frame.cellSize + vec2f(frame.driftCells);
+  let slope = textureSampleLevel(ripples, wrapping, cell / frame.rippleCells, 0.0).zw;
+  // Far away they are smaller than a pixel, and would only flicker.
+  let pixel = 2.0 * rayLength * length(frame.cameraUp) / frame.resolution.y;
+  let texel = frame.cellSize * frame.rippleCells.x / f32(textureDimensions(ripples).x);
+  let share = 1.0 - smoothstep(0.7, 2.5, pixel / texel);
+  return normalize(normal - share * vec3f(slope.x, 0.0, slope.y));
 }
 
 // Water pressed against a wall is flat, but its particles are not. Use the wall's own normal there.
@@ -224,17 +241,29 @@ fn traceBackdrop(pixel: vec2i, point: vec3f, refracted: vec3f, distance: f32) ->
   return SceneHit(depth, vec4f(hit.color.rgb * mix(vec3f(1.0), sun, 0.7), 1.0));
 }
 
-fn shadeWater(pixel: vec2i, uv: vec2f, direction: vec3f, distance: f32, normal: vec3f, gloss: f32) -> vec4f {
+// Where a pixel meets the water.
+struct WaterHit {
+  // Along the ray from the camera, or 0 without water.
+  distance: f32,
+  normal: vec3f,
+  // See `environment`.
+  gloss: f32,
+}
+
+// `below` and `above` are what the refracted and the mirrored ray hit of the scene.
+fn shadeWater(pixel: vec2i, uv: vec2f, direction: vec3f, water: WaterHit, below: SceneHit, above: SceneHit) -> vec4f {
+  let normal = water.normal;
+  let distance = water.distance;
   let point = frame.cameraPosition + direction * distance;
 
   let facing = clamp(dot(normal, -direction), 0.0, 1.0);
   let fresnel = REFLECTANCE_AT_NORMAL + (1.0 - REFLECTANCE_AT_NORMAL) * pow(1.0 - facing, 5.0);
-  let reflected = environment(reflect(direction, normal), gloss);
+  let reflected = reflectionOf(point, mirrorRay(direction, normal), above.color, water.gloss);
 
   let refracted = refract(direction, normal, AIR_TO_WATER);
   let spray = sprayAt(point);
   let amount = waterBehind(uv, point, refracted, spray);
-  var behind = traceScene(point, refracted, distance);
+  var behind = below;
   let bed = traceBackdrop(pixel, point, refracted, distance);
   if (bed.distance < behind.distance) {
     behind = bed;
@@ -264,36 +293,69 @@ fn encodeSrgb(linear: vec3f) -> vec3f {
   return select(curved, clamped * 12.92, clamped <= vec3f(0.0031308));
 }
 
+fn waterAt(position: vec2f, ray: vec3f, direction: vec3f) -> WaterHit {
+  let drawn = surfaceDepth(position) * length(ray);
+  // Still water shows its sides. Its top is under the particles.
+  let still = intersectStillWater(frame.cameraPosition, direction);
+  let isStill = frame.boundsMin.y < 0.0 && still.near > 0.0 && still.near < still.far &&
+    still.normal.y == 0.0 && (drawn == 0.0 || still.near < drawn);
+  if (isStill) {
+    return WaterHit(still.near, still.normal, 1.0);
+  }
+  if (drawn == 0.0) {
+    return WaterHit(0.0, vec3f(0.0), 1.0);
+  }
+  let point = frame.cameraPosition + direction * drawn;
+  let merged = mergeWithSea(surfaceNormal(position, surfaceOffset(position)), point);
+  let normal = flattenAgainstWalls(merged.normal, point);
+  return WaterHit(drawn, withRipples(normal, point, drawn), merged.particles);
+}
+
+// The ray from the camera, and the two that it splits into at the water.
+const SEEN = 0;
+const BELOW = 1;
+const ABOVE = 2;
+
 @fragment
 fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let pixel = vec2i(position.xy);
   let ray = cameraRay(position.xy);
   let direction = normalize(ray);
+  let water = waterAt(position.xy, ray, direction);
+  let point = frame.cameraPosition + direction * water.distance;
 
-  var scene = traceScene(frame.cameraPosition, direction, 0.0);
-  let drawn = backdropAt(pixel);
-  if (drawn.distance < scene.distance) {
-    scene = drawn;
+  // In a loop, because compilers copy a function that is called in three places three times.
+  var hits: array<SceneHit, 3>;
+  let last = select(BELOW, ABOVE, frame.reflectionSteps > 0u);
+  for (var i = SEEN; i <= last; i++) {
+    var origin = frame.cameraPosition;
+    var along = direction;
+    if (i == BELOW) {
+      origin = point;
+      along = refract(direction, water.normal, AIR_TO_WATER);
+    } else if (i == ABOVE) {
+      origin = point + vec3f(0.0, REFLECTION_LIFT * frame.cellSize, 0.0);
+      along = mirrorRay(direction, water.normal);
+    }
+    hits[i] = traceScene(origin, along, select(0.0, water.distance, i == BELOW));
+    if (i == SEEN) {
+      let drawn = backdropAt(pixel);
+      if (drawn.distance < hits[SEEN].distance) {
+        hits[SEEN] = drawn;
+      }
+      if (water.distance == 0.0 || water.distance >= hits[SEEN].distance) {
+        break;
+      }
+    }
   }
+  let scene = hits[SEEN];
   var color = scene.color;
-  var waterDistance = surfaceDepth(position.xy) * length(ray);
-  // Still water shows its sides. Its top is under the particles.
-  let still = intersectStillWater(frame.cameraPosition, direction);
-  let isStill = frame.boundsMin.y < 0.0 && still.near > 0.0 && still.near < still.far &&
-    still.normal.y == 0.0 && (waterDistance == 0.0 || still.near < waterDistance);
-  waterDistance = select(waterDistance, still.near, isStill);
+  let waterDistance = water.distance;
   var normal = vec3f(0.0);
   if (waterDistance > 0.0 && waterDistance < scene.distance) {
-    let point = frame.cameraPosition + direction * waterDistance;
-    var gloss = 1.0;
-    normal = still.normal;
-    if (!isStill) {
-      let merged = mergeWithSea(surfaceNormal(position.xy, surfaceOffset(position.xy)), point);
-      normal = flattenAgainstWalls(merged.normal, point);
-      gloss = merged.particles;
-    }
-    let water = shadeWater(pixel, position.xy / frame.resolution, direction, waterDistance, normal, gloss);
-    color = over(water, scene.color);
+    normal = water.normal;
+    let shaded = shadeWater(pixel, position.xy / frame.resolution, direction, water, hits[BELOW], hits[ABOVE]);
+    color = over(shaded, scene.color);
   }
   color = over(shadeFoam(position.xy / frame.resolution, scene.distance, length(ray), normal), color);
   let behind = backdrop(direction);

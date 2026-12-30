@@ -30,7 +30,7 @@ const BOW: Vec3 = [1, 0, 0];
 const PROPELLER = 0;
 const FIN = 1;
 /** On all solids together. */
-export const MAX_MACHINES = 32;
+export const MAX_MACHINES = 64;
 
 /** The struct and its constants, for the solver and the renderer. */
 export const machineWgsl = `${MachineLayout.wgsl}

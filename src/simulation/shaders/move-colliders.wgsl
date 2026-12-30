@@ -9,20 +9,10 @@ const BOUNCE = 0.2;
 const SPIN_KEPT = 0.9995;
 // Cells per step. A little less than the water can do, so that it can get out of the way.
 const MAX_SPEED = 0.8;
-// How far below its middle a boat keeps its weight, relative to half its height.
-const BALLAST_DEPTH = 0.7;
 
-// How far behind its middle, relative to half its length. The hull is fuller at the stern, so its
-// lift acts there too. Weight in the middle would push the bow down.
-const BALLAST_AFT = 0.21;
-
-// Weight low in the keel turns a tilted boat upright again.
+// Weight low in the keel turns a tilted boat upright again. The solid still turns around its centre.
 fn ballastTorque(collider: Collider) -> vec3f {
-  if (!isBoat(collider.shape)) {
-    return vec3f(0.0);
-  }
-  let keel = rotate(collider.rotation, collider.extent * -vec3f(BALLAST_AFT, BALLAST_DEPTH, 0.0));
-  return cross(keel, params.gravity / collider.inverseMass);
+  return cross(rotate(collider.rotation, collider.ballast), params.gravity / collider.inverseMass);
 }
 
 // Reading also empties them for the next substep.

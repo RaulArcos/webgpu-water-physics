@@ -79,6 +79,8 @@ export const SimulationParams = defineStruct('SimulationParams', {
   colliderCount: 'u32',
   /** Propellers and fins, see machinery.ts. */
   machineCount: 'u32',
+  /** Counts up, for random numbers. */
+  frame: 'u32',
 });
 
 /** One of the waves of `packSwells`. */
@@ -127,6 +129,8 @@ export const ColliderLayout = defineStruct('Collider', {
   rotation: 'vec4f',
   /** Around the solid's own axes. */
   inverseInertia: 'vec3f',
+  /** Where its weight sits, from the centre along its own axes. */
+  ballast: 'vec3f',
   /** Momentum added each substep by the user's `force` and `torque`. */
   push: 'vec3f',
   twist: 'vec3f',

@@ -9,7 +9,7 @@ import type { SolverOptions } from '../../src/simulation/fluid-simulation';
 import { createSimulation, device, pour, readBuffer } from './harness';
 
 const SIZE = 128;
-const FULL: RenderPerformance = { surfaceScale: 1, causticsInterval: 1 };
+const FULL: RenderPerformance = { surfaceScale: 1, causticsInterval: 1, reflections: true };
 
 interface Setup {
   config?: Partial<SimulationOptions>;
@@ -97,6 +97,7 @@ describe.skipIf(!device)('WaterRenderer', () => {
     ['compact particles', { solver: { compactParticles: true } }],
     ['the water at half resolution', { render: { surfaceScale: 0.5 } }],
     ['fewer light patterns', { render: { causticsInterval: 3 } }],
+    ['ripples on still water', { solver: { rippleDetail: 4 } }],
     ['all foam slots', { solver: { liveFoamOnly: false } }],
   ])('draws the same water with %s', async (_, setup) => {
     const actual = await drawPool(setup);
@@ -113,6 +114,23 @@ describe.skipIf(!device)('WaterRenderer', () => {
     // Red is what water takes away first.
     expect(deep[0]).toBeLessThan(shallow[0]! - 10);
     expect(deep[2]).toBeGreaterThan(deep[0]!);
+  });
+
+  it('mirrors what stands above the water', async () => {
+    // A red wall across the back of the pool, seen from the front.
+    const boat: Collider = {
+      shape: 'box',
+      position: [0, 0.75, -0.2],
+      size: [1, 0.6, 0.05],
+      color: '#f00',
+    };
+    const sky = await drawPool({ boat, render: { reflections: false } });
+    const mirrored = await drawPool({ boat });
+    // Seen from this high up, water mirrors about 2% of what is above it. The wall has as much red as the
+    // white background that it hides, but no green or blue.
+    expect(Math.abs(mirrored[0]! - sky[0]!)).toBeLessThan(1);
+    expect(sky[1]! - mirrored[1]!).toBeGreaterThan(2);
+    expect(sky[2]! - mirrored[2]!).toBeGreaterThan(2);
   });
 
   it('draws the propeller and rudder of a boat', async () => {

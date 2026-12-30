@@ -14,6 +14,10 @@ const RUDDER_GAP = 0.18;
  * leaves a hollow behind it. A propeller that is higher ends up in there and draws air.
  */
 const DRAFT = 0.6;
+/** Between the middle and each of two propellers, relative to the boat's width. */
+const APART = 0.22;
+/** Share of the thrust with which two of them turn a boat that is not under way. */
+const TURNING_POWER = 0.4;
 /** Radians that the shaft slopes. This way it also lifts the stern, or the bow would rise too far. */
 const SHAFT_SLOPE = 0.25;
 /** Upright and along the boat. */
@@ -28,40 +32,50 @@ export interface Controls {
   set(power: number, rudder: number): void;
 }
 
-/** Puts a propeller and what steers it under the stern of a boat, and a keel in the middle. */
+/** Puts propellers and what steers them under the stern of a boat, and a keel in the middle. */
 export function installMachinery(boat: BoatCollider, type: BoatType): Controls {
-  const [length, height] = boat.size;
+  const [length, height, width] = boat.size;
   const isOutboard = type.steering === 'outboard';
   // An outboard motor hangs behind the hull.
   const gap = isOutboard ? OUTBOARD_GAP : 0;
-  const astern = (distance: number): Vec3 => [-STERN * length - distance, -DRAFT * height, 0];
+  const sides = type.propellers === 1 ? [0] : [-APART * width, APART * width];
+  const astern = (distance: number, side: number): Vec3 => [
+    -STERN * length - distance,
+    -DRAFT * height,
+    side,
+  ];
 
-  const propeller: Propeller = {
-    position: astern(gap),
+  const propellers = sides.map((side): Propeller => ({
+    position: astern(gap, side),
     radius: type.propellerRadius,
     thrust: 0,
     direction: shaftTowards(0),
     mount: isOutboard ? 'outboard' : 'shaft',
-  };
-  const rudder: Fin = {
-    position: astern(RUDDER_GAP),
+  }));
+  const rudders = (isOutboard ? [] : sides).map((side): Fin => ({
+    position: astern(RUDDER_GAP, side),
     normal: SIDEWAYS,
-    area: type.rudderArea,
-  };
+    area: type.rudderArea / sides.length,
+  }));
   const keel: Fin = {
     position: [0, -0.32 * height, 0],
     normal: SIDEWAYS,
     area: type.keelArea,
   };
-  boat.propellers = [propeller];
-  boat.fins = isOutboard ? [keel] : [keel, rudder];
+  boat.propellers = propellers;
+  boat.fins = [keel, ...rudders];
 
   return {
     set(power, side) {
       const angle = side * LARGEST_ANGLE;
-      propeller.thrust = power * type.thrust;
-      if (isOutboard) propeller.direction = shaftTowards(angle);
-      else rudder.normal = [-Math.sin(angle), 0, Math.cos(angle)];
+      // With little power, two propellers work against each other to turn the boat on the spot.
+      const spare = TURNING_POWER * Math.max(1 - Math.abs(power) / TURNING_POWER, 0);
+      for (const propeller of propellers) {
+        const share = power + side * spare * Math.sign(propeller.position[2]);
+        propeller.thrust = (share * type.thrust) / propellers.length;
+        if (isOutboard) propeller.direction = shaftTowards(angle);
+      }
+      for (const rudder of rudders) rudder.normal = [-Math.sin(angle), 0, Math.cos(angle)];
     },
   };
 }

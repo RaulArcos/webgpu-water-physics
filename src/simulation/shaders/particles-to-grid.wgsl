@@ -56,8 +56,18 @@ fn affineMomentum(particle: Particle) -> mat3x3f {
 }
 
 // Momentum and mass that a particle gives to a node, in fixed point.
-fn shareOf(velocity: vec3f, gradient: mat3x3f, toNode: vec3f, weight: f32) -> vec4i {
-  let momentum = weight * (velocity + gradient * toNode);
+//
+// With only a gradient, a particle hands out its velocity as a straight slope. Whatever curves inside of the
+// kernel is lost in every substep, and swirls soon stop. The twist gives back the part that grows with xy, yz
+// and zx, and adds up to nothing over all nodes. The part with xx, yy and zz would keep even more, but with it
+// a deep pool never came to rest.
+fn shareOf(particle: Particle, gradient: mat3x3f, fraction: vec3f, step: vec3i, weight: f32) -> vec4i {
+  let toNode = vec3f(step - 1) - fraction;
+  var velocity = particle.velocity + gradient * toNode;
+  if (HAS_TWIST) {
+    velocity += particle.twist * (toNode * toNode.yzx);
+  }
+  let momentum = weight * velocity;
   return vec4i(round(vec4f(momentum, weight) * FIXED_POINT_SCALE));
 }
 
@@ -111,7 +121,7 @@ fn scatter(particle: Particle, corner: vec3i) {
         for (var x = 0; x < 3; x++) {
           let step = vec3i(x, y, z);
           let weight = weights[x].x * weights[y].y * weights[z].z;
-          addToGrid(first + step, shareOf(particle.velocity, gradient, vec3f(step - 1) - fraction, weight));
+          addToGrid(first + step, shareOf(particle, gradient, fraction, step, weight));
         }
       }
     }
@@ -122,7 +132,7 @@ fn scatter(particle: Particle, corner: vec3i) {
       for (var x = 0; x < 3; x++) {
         let step = vec3i(x, y, z);
         let weight = weights[x].x * weights[y].y * weights[z].z;
-        let share = shareOf(particle.velocity, gradient, vec3f(step - 1) - fraction, weight);
+        let share = shareOf(particle, gradient, fraction, step, weight);
         let node = start + u32(x + BOX.x * (y + BOX.y * z));
         atomicAdd(&box[node], share.x);
         atomicAdd(&box[node + BOX_NODES], share.y);

@@ -244,8 +244,9 @@ export class Water {
       maxFill: options.maxFill ?? Math.max(DEFAULT_MAX_FILL, typeof fill === 'number' ? fill : 0),
     });
     if (
-      particleBytes(particleFormat(performance.compactParticles, config.maxParticles)) >
-      device.limits.maxStorageBufferBindingSize
+      particleBytes(
+        particleFormat(performance.compactParticles, config.maxParticles, performance.keepSwirls),
+      ) > device.limits.maxStorageBufferBindingSize
     ) {
       throw new WaterError('invalid-option', 'This GPU cannot hold that many particles');
     }

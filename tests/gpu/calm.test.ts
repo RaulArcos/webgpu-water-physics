@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Collider } from '../../src/simulation/collider';
 import type { FluidSimulation } from '../../src/simulation/fluid-simulation';
-import { createSimulation, device, pour, readBuffer, run, syncColliders } from './harness';
+import {
+  createSimulation,
+  device,
+  pour,
+  readBuffer,
+  readParticles,
+  run,
+  syncColliders,
+} from './harness';
 
 const LEVEL = 0.4;
 /** Numbers per column in the buffer, see `Column` in sea.wgsl. */
@@ -79,6 +87,62 @@ describe.skipIf(!device)('water that nothing has disturbed', () => {
     expect(await mostOf('height')).toBeLessThan(1e-3);
     expect(await highestWave()).toBeLessThan(1e-3);
     expect(boat.position[1]).toBeCloseTo(before, 2);
+  });
+
+  it('does not burst when the window jumps along a coast again and again', async () => {
+    createBeach();
+    const places = [
+      [0, -0.3],
+      [1.3, 0.4],
+      [-0.2, 0],
+      [1, -0.9],
+      [-0.4, 0.2],
+      [0.9, 0.3],
+    ] as const;
+    for (const place of places) {
+      simulation.moveWindow(place);
+      await run(simulation, 0.4);
+      const { positions } = await readParticles(simulation);
+      expect(Math.max(...positions.map(([, y]) => y))).toBeLessThan(LEVEL);
+    }
+  });
+
+  it('has no bumps where the window has moved over it', async () => {
+    simulation = createSimulation(
+      {
+        tank: { width: 40, height: 1, depth: 20 },
+        cells: 60_000,
+        window: { width: 5, depth: 4, edge: 0.4 },
+        isEndless: true,
+        windowStep: 4,
+      },
+      { seabed: { width: 80, depth: 80, height: (x) => (x < -30 ? 1 : 0) } },
+    );
+    simulation.moveWindow([-8, -3]);
+    const { min, max } = simulation.coveredArea;
+    pour(simulation, min, [max[0], 0.63, max[2]]);
+    // Far enough for all of the water to come in anew.
+    for (let i = 1; i <= 60; i++) {
+      simulation.moveWindow([-8 + i * 0.15, -3]);
+      await run(simulation, 1 / 60);
+    }
+
+    const { cellSize } = simulation.config;
+    const area = simulation.coveredArea;
+    const { positions } = await readParticles(simulation);
+    // Particles in blocks of 2 x 2 cells, away from the edge.
+    const block = 2 * cellSize;
+    const [columns, rows] = [24, 16];
+    const [left, back] = [area.min[0] + 0.8, area.min[2] + 0.8];
+    const counts = new Array<number>(columns * rows).fill(0);
+    for (const [x, y, z] of positions) {
+      const [column, row] = [Math.floor((x - left) / block), Math.floor((z - back) / block)];
+      if (y <= 0 || column < 0 || column >= columns || row < 0 || row >= rows) continue;
+      counts[column + columns * row]! += 1;
+    }
+    const mean = counts.reduce((sum, count) => sum + count, 0) / counts.length;
+    expect(mean).toBeGreaterThan(0);
+    for (const count of counts) expect(Math.abs(count / mean - 1)).toBeLessThan(0.03);
   });
 
   it('wakes up at the same speed at any frame rate', async () => {

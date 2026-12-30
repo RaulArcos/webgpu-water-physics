@@ -10,12 +10,14 @@ export interface Stage {
   readonly bindings: Bindings;
 }
 
+export type StageResource = GPUBuffer | GPUTextureView | GPUSampler;
+
 /** `resources` go to group 0 in order. `SimulationParams` is available in every stage. */
 export function createStage(
   device: GPUDevice,
   label: string,
   modules: readonly string[],
-  resources: readonly (GPUBuffer | GPUTextureView)[],
+  resources: readonly StageResource[],
 ): Stage {
   return bindStage(device, createStagePipeline(device, label, modules), resources);
 }
@@ -40,7 +42,7 @@ export function createStagePipeline(
 export function bindStage(
   device: GPUDevice,
   pipeline: Pipeline<GPUComputePipeline>,
-  resources: readonly (GPUBuffer | GPUTextureView)[],
+  resources: readonly StageResource[],
 ): Stage {
   const bindings = new Bindings(() =>
     device.createBindGroup({

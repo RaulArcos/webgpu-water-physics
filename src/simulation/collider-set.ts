@@ -1,7 +1,7 @@
 import { StructArray } from '../gpu/struct';
 import { angularVelocity, NO_ROTATION, type Quaternion } from '../math/quaternion';
 import { add, length, scale, subtract, type Vec3 } from '../math/vec3';
-import { colliderExtent, massProperties, shapeId, type Collider } from './collider';
+import { ballastOf, colliderExtent, massProperties, shapeId, type Collider } from './collider';
 import { forceScale, particleMass, type SimulationConfig } from './config';
 import { ColliderLayout, MAX_COLLIDERS } from './layouts';
 
@@ -229,6 +229,7 @@ export class ColliderSet {
       keelGap:
         collider.shape === 'boat' && this.#config.sea ? (collider.keelGap ?? 0) / cellSize : 0,
       rotation,
+      ballast: scale(ballastOf(collider), 1 / cellSize),
       inverseInertia: body ? body.inertia.map(inverse) : NONE,
       ...this.#solverForces(slot),
     });

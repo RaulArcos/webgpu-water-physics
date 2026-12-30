@@ -8,6 +8,7 @@ import { Foam } from './foam';
 import { colliderStructWgsl, MAX_COLLIDERS, SimulationParams, storeColliderWgsl } from './layouts';
 import { particleBytes, particleFormat, ROW_BYTES, type ParticleFormat } from './particle-format';
 import { Machinery } from './machinery';
+import { Ripples } from './ripples';
 import { ParticleSorter } from './particle-sorter';
 import { Sea } from './sea';
 import { SeabedMap, type Seabed } from './seabed';
@@ -40,12 +41,15 @@ export interface Stir {
   readonly radius: number;
 }
 
-/** Memory and speed. None of these change what the water does by more than rounding. */
+/** Memory and speed. Only `keepSwirls` changes what the water does by more than rounding. */
 export interface SolverOptions {
   readonly compactParticles?: boolean;
+  readonly keepSwirls?: boolean;
   /** Most foam particles. */
   readonly maxFoam?: number;
   readonly liveFoamOnly?: boolean;
+  /** Texels of ripples per cell along each side. Defaults to 0, which is none. */
+  readonly rippleDetail?: number;
   /** Land in the sea. Needs one that is endless. */
   readonly seabed?: Seabed;
 }
@@ -90,6 +94,7 @@ export class FluidSimulation {
   readonly particleBuffer: GPUBuffer;
   readonly colliders: ColliderSet;
   readonly foam: Foam;
+  readonly ripples: Ripples | null;
   /** How particles are stored in `particleBuffer`. */
   readonly format: ParticleFormat;
   readonly surface: SurfaceParticles;
@@ -143,6 +148,7 @@ export class FluidSimulation {
   #stir: Stir | null = null;
   /** Seconds. */
   #time = 0;
+  #frame = 0;
 
   constructor(
     readonly device: GPUDevice,
@@ -150,7 +156,11 @@ export class FluidSimulation {
     options: SolverOptions = {},
   ) {
     const { gridSize, maxParticles } = config;
-    this.format = particleFormat(options.compactParticles ?? false, maxParticles);
+    this.format = particleFormat(
+      options.compactParticles ?? false,
+      maxParticles,
+      options.keepSwirls ?? false,
+    );
     this.#window = placeWindow(config, this.#windowCenter);
     this.#hasSeabed = options.seabed !== undefined;
     this.seabed = new SeabedMap(device, options.seabed ?? null);
@@ -273,6 +283,8 @@ export class FluidSimulation {
       capacity: Math.min(options.maxFoam ?? DEFAULT_MAX_FOAM, maxParticles),
       liveOnly: options.liveFoamOnly ?? true,
     });
+    const detail = options.rippleDetail ?? 0;
+    this.ripples = detail > 0 ? new Ripples(device, config, { ...sources, detail }) : null;
     this.surface = new SurfaceParticles(device, { ...sources, maxParticles });
     this.#drift =
       this.sea && config.sea?.isEndless
@@ -411,6 +423,7 @@ export class FluidSimulation {
     this.#framesUntilSort = 0;
     this.#surfaceIsCurrent = false;
     this.foam.clear();
+    this.ripples?.clear();
     this.sea?.clear();
   }
 
@@ -516,6 +529,7 @@ export class FluidSimulation {
     this.#params.set(0, {
       particleCount: this.#particleCount,
       substeps,
+      frame: this.#frame++,
       waterDepth: this.waterDepth / this.config.cellSize,
       unsquashedDepth: this.#unsquashedDepth,
       windowOrigin: this.#window.origin,
@@ -541,9 +555,12 @@ export class FluidSimulation {
     }
     this.#sort(encoder);
 
+    const hasMoved = this.#window.origin.some((cell, axis) => cell !== previousOrigin[axis]);
+    if (hasMoved) this.sea?.expectArrivals(encoder);
+
     const pass = encoder.beginComputePass({ label: 'fluid simulation' });
     this.sea?.prepare(pass);
-    if (this.#window.origin.some((cell, axis) => cell !== previousOrigin[axis])) {
+    if (hasMoved) {
       this.sea?.moveWindow(pass, this.#particleCount);
     } else if (this.#isFresh) {
       this.sea?.leaveHulls(pass, this.#particleCount);
@@ -558,7 +575,10 @@ export class FluidSimulation {
       this.sea?.substep(pass);
       if (hasWater) runStage(pass, this.#gridToParticles, this.#particleCount);
     }
-    if (hasWater) this.foam.step(pass, this.#particleCount);
+    if (hasWater) {
+      this.foam.step(pass, this.#particleCount);
+      this.ripples?.step(pass);
+    }
     this.sea?.finish(pass, this.#particleCount);
     if (this.findsSurface && hasWater) {
       this.surface.reset();
@@ -577,6 +597,7 @@ export class FluidSimulation {
     this.colliders.destroy();
     this.machinery.destroy();
     this.foam.destroy();
+    this.ripples?.destroy();
     this.surface.destroy();
     this.sea?.destroy();
     this.seabed.destroy();

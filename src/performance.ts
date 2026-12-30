@@ -19,10 +19,20 @@ export interface PerformanceOptions extends LivePerformanceOptions {
   maxWaterDepth?: 'tank' | 'water' | number;
   /** Store particles in 48 instead of 80 bytes, with less precise velocity gradients. */
   compactParticles?: boolean;
+  /**
+   * Let every particle also carry how the flow around it twists, in 16 more bytes. Swirls and wakes then last
+   * several times longer.
+   */
+  keepSwirls?: boolean;
   /** Most foam particles to keep. */
   maxFoam?: number;
   /** Keep a list of the foam that exists, instead of going through all of `maxFoam` every frame. */
   liveFoamOnly?: boolean;
+  /**
+   * How many ripples to simulate along each side of a grid cell, on top of the water. They only change how it
+   * looks. From 0, which is none, to 8.
+   */
+  rippleDetail?: number;
 }
 
 export interface LivePerformanceOptions {
@@ -36,6 +46,8 @@ export interface LivePerformanceOptions {
   surfaceScale?: number;
   /** Frames between updates of the light patterns on the floor. 1 is every frame. */
   causticsInterval?: number;
+  /** Reflect boats, machines and the shore in the water, and not only the sky. */
+  reflections?: boolean;
   /** Lower the resolution of the canvas when the frame rate is below this. 0 is never. */
   targetFps?: number;
   /** Lowest canvas pixels per CSS pixel that `targetFps` may go to. */
@@ -55,13 +67,16 @@ const QUALITY: ResolvedPerformance = {
   stepSize: 0.5,
   maxWaterDepth: 'tank',
   compactParticles: false,
+  keepSwirls: true,
   maxFoam: 2 ** 18,
   liveFoamOnly: true,
+  rippleDetail: 4,
   sortInterval: 16,
   skipHiddenParticles: true,
   smoothMotion: true,
   surfaceScale: 1,
   causticsInterval: 1,
+  reflections: true,
   targetFps: 0,
   minPixelRatio: 0.75,
 };
@@ -81,7 +96,9 @@ const PRESETS: Record<PerformancePreset, ResolvedPerformance> = {
     stepSize: 0.65,
     maxWaterDepth: 'water',
     maxFoam: 2 ** 15,
+    keepSwirls: false,
     surfaceScale: 0.5,
+    reflections: false,
     targetFps: 30,
   },
 };
@@ -89,6 +106,7 @@ const PRESETS: Record<PerformancePreset, ResolvedPerformance> = {
 const RANGES = {
   stepSize: [0.1, 0.7],
   maxFoam: [1, 2 ** 22],
+  rippleDetail: [0, 8],
   sortInterval: [0, Infinity],
   surfaceScale: [0.25, 1],
   causticsInterval: [1, Infinity],

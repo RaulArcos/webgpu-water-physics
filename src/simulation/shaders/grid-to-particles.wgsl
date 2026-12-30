@@ -41,6 +41,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   var velocity = vec3f(0.0);
   var affine = mat3x3f();
   var density = 0.0;
+  var twist = mat3x3f();
   for (var z = 0; z < 3; z++) {
     for (var y = 0; y < 3; y++) {
       for (var x = 0; x < 3; x++) {
@@ -51,10 +52,15 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         velocity += weighted;
         affine += mat3x3f(weighted * toNode.x, weighted * toNode.y, weighted * toNode.z);
         density += value.w * weight;
+        if (HAS_TWIST) {
+          let crossed = toNode * toNode.yzx;
+          twist += mat3x3f(weighted * crossed.x, weighted * crossed.y, weighted * crossed.z);
+        }
       }
     }
   }
   affine *= 4.0;
+  twist *= 16.0;
   density /= openShare(position);
 
   // Pressure must not react to noise in the measured density, or still water starts to boil. So each
@@ -81,5 +87,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let high = low + vec3f(params.gridSize);
   position = clamp(position, low + WALL_MARGIN, high - WALL_MARGIN);
 
-  storeParticle(id.x, Particle(position, density, velocity, 0u, affine));
+  storeParticle(id.x, Particle(position, density, velocity, 0u, affine, twist));
 }

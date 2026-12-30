@@ -22,7 +22,7 @@ document.querySelector<HTMLElement>('[data-waves="gentle"]')!.click();
 await runDemo({
   particles: 160_000,
   // Half the resolution would show around the boat.
-  performance: { preset: 'speed', surfaceScale: 0.75 },
+  performance: { preset: 'speed', surfaceScale: 0.75, reflections: true },
   clarity: 0.5,
   color: '#2f7f95',
   options: (particles) => {

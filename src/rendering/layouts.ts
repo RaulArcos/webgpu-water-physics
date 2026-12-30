@@ -52,4 +52,8 @@ export const FrameLayout = defineStruct('Frame', {
   showsSky: 'u32',
   /** Propellers and fins to draw. */
   machineCount: 'u32',
+  /** Most looks at the backdrop for each reflection, or 0 to only reflect the sky. */
+  reflectionSteps: 'u32',
+  /** Cells that the picture of the ripples covers along x and z, or 0 without ripples. */
+  rippleCells: 'vec2f',
 });

@@ -77,6 +77,29 @@ describe.skipIf(!device)('floating solids', () => {
     expect(Math.abs(pitch), `pitch is ${pitch.toFixed(2)} degrees`).toBeLessThan(2);
   });
 
+  it('raises the bow of a boat with its ballast further aft', async () => {
+    const pitches: number[] = [];
+    for (const aft of [0.08, 0.14]) {
+      simulation = createSimulation({
+        tank: { width: 1.4, height: 0.6, depth: 0.8 },
+        cells: 30_000,
+      });
+      pour(simulation, simulation.config.tankOrigin, [0.7, 0.3, 0.4]);
+      const boat: Collider = {
+        shape: 'boat',
+        position: [0, 0.34, 0],
+        size: [0.8, 0.33, 0.31],
+        density: 420,
+        ballast: [-aft, -0.11, 0],
+      };
+      simulation.setColliders([boat], 0);
+      await run(simulation, 4);
+      await syncColliders(simulation);
+      pitches.push(rotateVector(boat.rotation!, [1, 0, 0])[1]);
+    }
+    expect(pitches[1]! - pitches[0]!).toBeGreaterThan(0.03);
+  });
+
   it('keeps a boat flat while it turns hard', async () => {
     simulation = createSimulation({ tank: { width: 1.6, height: 0.7, depth: 1.6 }, cells: 24_000 });
     pour(simulation, simulation.config.tankOrigin, [0.8, 0.35, 0.8]);
