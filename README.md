@@ -263,6 +263,15 @@ npm run typecheck
 
 [docs/architecture.md](docs/architecture.md) explains how it works and where to add things.
 
+## Credits
+
+The methods behind it come from these papers:
+
+- The solver, MLS-MPM: [A Moving Least Squares Material Point Method with Displacement Discontinuity and Two-Way Rigid Body Coupling](https://doi.org/10.1145/3197517.3201293), Hu et al., 2018.
+- How particles carry their local motion: [The Affine Particle-In-Cell Method](https://doi.org/10.1145/2766996), Jiang et al., 2015. The extra terms of `keepSwirls` are close to those in [A Polynomial Particle-In-Cell Method](https://doi.org/10.1145/3130800.3130878), Fu et al., 2017.
+- Where foam starts: [Unified spray, foam and air bubbles for particle-based fluids](https://doi.org/10.1007/s00371-012-0697-9), Ihmsen et al., 2012.
+- Smoothing the particles into one surface: [A Narrow-Range Filter for Screen-Space Fluid Rendering](https://doi.org/10.1145/3203201), Truong and Yuksel, 2018.
+
 ## License
 
 [MIT](LICENSE)
