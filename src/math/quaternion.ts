@@ -13,6 +13,21 @@ export function rotationAround(axis: Vec3, degrees: number): Quaternion {
   return [x * s, y * s, z * s, Math.cos(half)];
 }
 
+/** The rotation that turns by `b` first and then by `a`. */
+export function multiply(a: Quaternion, b: Quaternion): Quaternion {
+  const [ax, ay, az, aw] = a;
+  const [bx, by, bz, bw] = b;
+  return [
+    aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz,
+  ];
+}
+
+/** The rotation that undoes `rotation`. */
+export const reversed = ([x, y, z, w]: Quaternion): Quaternion => [-x, -y, -z, w];
+
 /** Turns `v` by `rotation`. */
 export function rotateVector([x, y, z, w]: Quaternion, v: Vec3): Vec3 {
   const axis: Vec3 = [x, y, z];

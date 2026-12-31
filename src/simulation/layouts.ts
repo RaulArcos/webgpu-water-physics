@@ -122,7 +122,7 @@ export const ColliderLayout = defineStruct('Collider', {
   inverseMass: 'f32',
   /** Radians per substep. */
   angularVelocity: 'vec3f',
-  /** 1 if the shape of its hull carries it and not the particles, else 0. */
+  /** Share of it that the shape of its hull carries, and not the particles. */
   steady: 'f32',
   /** Height above its lowest point from which the water feels it. */
   keelGap: 'f32',

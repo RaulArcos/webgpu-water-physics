@@ -89,6 +89,21 @@ describe.skipIf(!device)('an endless sea', () => {
     expect(postX).toBeCloseTo(-0.6, 2);
   });
 
+  it('does not throw a solid that is put somewhere else and let go there', async () => {
+    createSea();
+    const ball: Collider = { shape: 'sphere', position: [40, 0.4, 0], radius: 0.15 };
+    simulation.setColliders([ball], 0);
+    await run(simulation, 0.05);
+    ball.position = [0, 0.4, 0];
+    simulation.setColliders([ball], 1 / 60);
+    ball.density = 500;
+    ball.position = [0, 0.4, 0];
+    simulation.setColliders([ball], 1 / 60);
+    await run(simulation, 0.5);
+    await syncColliders(simulation);
+    expect(Math.hypot(ball.position[0], ball.position[2])).toBeLessThan(0.1);
+  });
+
   it('works the same very far away', async () => {
     const floatAt = async (x: number) => {
       createSea([x, 0]);
@@ -206,6 +221,47 @@ describe.skipIf(!device)('an endless sea', () => {
       expect(range).toBeGreaterThan(0.14);
       expect(range).toBeLessThan(0.26);
     }
+  });
+
+  it('does not move what flies above the swell', async () => {
+    createSea();
+    simulation.setSwells([{ height: 0.3, length: 3, direction: [1, 0] }]);
+    const ball: Collider = { shape: 'sphere', position: [30, 6, 0], radius: 0.1, density: 500 };
+    simulation.setColliders([ball], 0);
+    const time = 12 * simulation.config.timeStep;
+    const heights: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      await run(simulation, time);
+      await syncColliders(simulation);
+      heights.push(ball.position[1]);
+    }
+    // It falls as if there were no waves.
+    for (let i = 2; i < heights.length; i++) {
+      const fall = (heights[i]! - 2 * heights[i - 1]! + heights[i - 2]!) / time ** 2;
+      expect(fall).toBeGreaterThan(-10.4);
+      expect(fall).toBeLessThan(-9.2);
+    }
+  });
+
+  it('tells how far the swell tilts a solid', async () => {
+    createSea();
+    simulation.setSwells([{ height: 0.3, length: 8, direction: [1, 0] }]);
+    const raft: Collider = {
+      shape: 'box',
+      position: [30, 0.4, 0],
+      size: [0.8, 0.2, 0.8],
+      density: 400,
+    };
+    simulation.setColliders([raft], 0);
+    let steepest = 0;
+    for (let i = 0; i < 30; i++) {
+      await run(simulation, 0.1);
+      await syncColliders(simulation);
+      steepest = Math.max(steepest, Math.abs(raft.rotation![2]));
+    }
+    // Half the angle. The waves are 0.12 steep.
+    expect(steepest).toBeGreaterThan(0.04);
+    expect(steepest).toBeLessThan(0.12);
   });
 
   it('puts no water into the hulls that it reaches', async () => {

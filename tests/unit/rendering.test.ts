@@ -62,6 +62,21 @@ describe('OrbitCamera', () => {
     expect(after[2] - before[2]).toBeCloseTo(0);
   });
 
+  it('looks out of an eye, which can lean', () => {
+    const camera = new OrbitCamera(min, max);
+    camera.eye = { position: [1, 2, 3], direction: [2, 0, 0], up: [0, 0, 1], fieldOfView: 90 };
+    const { position, forward, view } = camera.frame(1);
+    expect(position).toEqual([1, 2, 3]);
+    expect(forward).toEqual([1, 0, 0]);
+    // One metre ahead and one towards its top.
+    const [x, y, z] = [0, 1, 2].map(
+      (r) => view[r]! * 2 + view[4 + r]! * 2 + view[8 + r]! * 4 + view[12 + r]!,
+    );
+    expect(x).toBeCloseTo(0);
+    expect(y).toBeCloseTo(1);
+    expect(z).toBeCloseTo(-1);
+  });
+
   it('does not go under the floor', () => {
     const camera = new OrbitCamera(min, max);
     camera.elevation = -40;

@@ -145,7 +145,7 @@ export async function syncColliders(simulation: FluidSimulation): Promise<void> 
   const encoder = simulation.device.createCommandEncoder();
   simulation.colliders.recordRead(encoder);
   simulation.device.queue.submit([encoder.finish()]);
-  simulation.colliders.finishRead();
+  simulation.colliders.finishRead(0);
   await simulation.device.queue.onSubmittedWorkDone();
   await new Promise((resolve) => setTimeout(resolve, 20));
 }

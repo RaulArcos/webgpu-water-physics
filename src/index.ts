@@ -24,7 +24,7 @@ export type {
   ResolvedPerformance,
 } from './performance';
 export type { AppearanceOptions } from './rendering/appearance';
-export type { CameraFrame, CameraOptions, OrbitCamera } from './rendering/orbit-camera';
+export type { CameraFrame, CameraOptions, Eye, OrbitCamera } from './rendering/orbit-camera';
 export type {
   BoatCollider,
   BoatModel,
@@ -38,6 +38,7 @@ export type {
 export type { Quality, TankSize } from './simulation/config';
 export type { Emitter } from './simulation/emitter';
 export type { Stir } from './simulation/fluid-simulation';
+export type { Motion, Pose } from './simulation/pose';
 export type { Box } from './simulation/seeding';
 export type { Seabed } from './simulation/seabed';
 export type { Swell } from './simulation/swell';

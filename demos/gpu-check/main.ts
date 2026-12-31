@@ -156,7 +156,7 @@ async function check(): Promise<void> {
       simulation.step(encoder, substeps);
       simulation.colliders.recordRead(encoder);
       device.queue.submit([encoder.finish()]);
-      simulation.colliders.finishRead();
+      simulation.colliders.finishRead(0);
       done += substeps;
       submits++;
     }

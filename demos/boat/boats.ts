@@ -27,9 +27,9 @@ export const BOATS: Readonly<Record<string, BoatType>> = {
   dinghy: {
     model: 'dinghy',
     size: [1.1, 0.52, 0.5],
-    density: 400,
+    density: 460,
     color: '#a5402d',
-    thrust: 130,
+    thrust: 160,
     steering: 'outboard',
     propellers: 1,
     propellerRadius: 0.13,
@@ -39,9 +39,9 @@ export const BOATS: Readonly<Record<string, BoatType>> = {
   workboat: {
     model: 'workboat',
     size: [1.6, 0.66, 0.62],
-    density: 420,
+    density: 500,
     color: '#1f4e6b',
-    thrust: 300,
+    thrust: 330,
     steering: 'rudder',
     propellers: 1,
     propellerRadius: 0.18,
@@ -51,10 +51,10 @@ export const BOATS: Readonly<Record<string, BoatType>> = {
   freighter: {
     model: 'freighter',
     size: [2.8, 0.8, 0.92],
-    // Light, so that rough waves do not flood its deck and pull it under.
-    density: 240,
+    // Lighter than the others, so that rough waves do not flood its deck and pull it under.
+    density: 320,
     color: '#2b3a42',
-    thrust: 480,
+    thrust: 640,
     steering: 'rudder',
     propellers: 2,
     propellerRadius: 0.15,

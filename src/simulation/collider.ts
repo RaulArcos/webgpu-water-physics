@@ -1,6 +1,7 @@
 import { WaterError } from '../errors';
 import { NO_ROTATION, rotateVector, type Quaternion } from '../math/quaternion';
 import { subtract, type Vec3 } from '../math/vec3';
+import type { Motion } from './pose';
 
 /**
  * Pushes water one way and with that the solid the other way. It has to be under water for that, and
@@ -38,8 +39,8 @@ interface ColliderBase {
   rotation?: Quaternion;
   /**
    * In kg/m³. Set it to let the water carry the solid: below 1000 it floats, above it sinks.
-   * `position` and `rotation` then follow the solid, a few frames late. Without a density, the
-   * solid stays where you put it.
+   * `position` and `rotation` then follow the solid, a few frames late: `water.poseOf` knows where it is by
+   * now. Without a density, the solid stays where you put it.
    *
    * Floating solids should be at least a few grid cells thick. They bounce off the tank walls, but
    * pass through other solids.
@@ -52,12 +53,17 @@ interface ColliderBase {
   force?: Vec3;
   /** Extra turning force on a floating solid, in newton metres around the world axes. */
   torque?: Vec3;
+  /** How a floating solid moves, as late as its `position`. Set by the water. */
+  motion?: Motion;
   /**
    * True to carry a floating solid by the water that its shape pushes away at the level of a calm sea,
    * and not by the particles below it. For big ships in shallow water, where only a few particles fit
    * under the keel. The water still pushes it sideways, and it still makes waves. Needs a `detailArea`.
+   *
+   * A number from 0 to 1 is the share that is carried like that. Slim and fast hulls need some of it: for the grid
+   * they have a flat bottom, on which they would skip from wave to wave.
    */
-  readonly steady?: boolean;
+  readonly steady?: boolean | number;
   /**
    * Metres at the bottom of a boat that the water flows through as if they were not there. In shallow
    * water, a deep hull pushes most of the sea ahead of it. That part is carried by the water that its

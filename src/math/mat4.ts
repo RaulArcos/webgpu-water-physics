@@ -10,10 +10,10 @@ export function perspective(fovY: number, aspect: number, near: number, far: num
   return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, depth, -1, 0, 0, near * depth, 0];
 }
 
-/** World to view transform for a camera at `eye` looking at `target`, with Y up. */
-export function lookAt(eye: Vec3, target: Vec3): Mat4 {
+/** World to view transform for a camera at `eye` looking at `target`. */
+export function lookAt(eye: Vec3, target: Vec3, upwards: Vec3 = [0, 1, 0]): Mat4 {
   const back = normalize(subtract(eye, target));
-  const right = normalize(cross([0, 1, 0], back));
+  const right = normalize(cross(upwards, back));
   const up = cross(back, right);
   // prettier-ignore
   return [

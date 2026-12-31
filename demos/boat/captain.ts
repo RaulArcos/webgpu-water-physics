@@ -48,13 +48,14 @@ export class Captain {
     const { time } = this.#water;
     this.#helm.update(time - this.#lastTime);
     this.#lastTime = time;
-    const [x, , z] = this.#boat.position;
+    const [x, , z] = this.#water.poseOf(this.#boat).position;
     this.#water.detailCenter = [x, z];
   }
 
   /** Moves the camera after the boat. */
-  follow({ camera }: Water, elapsed: number): void {
-    const [boatX, , boatZ] = this.#boat.position;
+  follow(water: Water, elapsed: number): void {
+    const { camera } = water;
+    const [boatX, , boatZ] = water.poseOf(this.#boat).position;
     const [x, y, z] = camera.target;
     const isFar = Math.hypot(boatX - x, boatZ - z) > LONGEST_PAN;
     const share = isFar ? 1 : 1 - Math.exp(-elapsed / CAMERA_LAG);

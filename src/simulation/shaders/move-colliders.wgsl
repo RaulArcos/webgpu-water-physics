@@ -100,7 +100,10 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   ) - cross(localSpin, localSpin / collider.inverseInertia);
   collider.angularVelocity += rotate(collider.rotation, localTorque * collider.inverseInertia);
   collider.angularVelocity *= SPIN_KEPT;
-  collider.velocity *= min(1.0, MAX_SPEED / max(length(collider.velocity), 1e-6));
+  // Up and down on its own, or a boat at full speed would hold on to its height.
+  let ahead = min(1.0, MAX_SPEED / max(length(collider.velocity.xz), 1e-6));
+  let upwards = min(1.0, MAX_SPEED / max(abs(collider.velocity.y), 1e-6));
+  collider.velocity *= vec3f(ahead, upwards, ahead);
 
   collider.center += collider.velocity;
   collider.rotation = turned(collider.rotation, collider.angularVelocity);

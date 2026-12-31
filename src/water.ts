@@ -4,6 +4,7 @@ import { FrameLoop } from './frame-loop';
 import { buildOnGpu, requestDevice } from './gpu/device';
 import { PointerControls, type InteractionOptions } from './interaction/pointer-controls';
 import { createRandom } from './math/random';
+import { NO_ROTATION } from './math/quaternion';
 import type { Vec3 } from './math/vec3';
 import {
   overridePerformance,
@@ -35,6 +36,7 @@ import {
   sharedReactionWgsl,
 } from './simulation/fluid-simulation';
 import { particleBytes, particleFormat } from './simulation/particle-format';
+import type { Pose } from './simulation/pose';
 import { fillBox, type Box } from './simulation/seeding';
 import type { Seabed } from './simulation/seabed';
 import type { Swell } from './simulation/swell';
@@ -201,6 +203,7 @@ export class Water {
   #gravity: Vec3;
   #stream: number | null;
   #time = 0;
+  #pictureTime = 0;
   /** When the water was last put in place. */
   #startTime = 0;
   #destroyed = false;
@@ -443,6 +446,23 @@ export class Water {
     return this.#time;
   }
 
+  /**
+   * The simulated second that the next picture shows. In `onFrame`, that is a little after `time`,
+   * since the water has yet to move.
+   */
+  get pictureTime(): number {
+    return this.#pictureTime;
+  }
+
+  /**
+   * Where a solid is in the next picture. The `position` of a floating one comes back from the GPU a few
+   * frames late, which makes a camera that follows something fast stutter. This makes up for that.
+   */
+  poseOf(collider: Collider): Pose {
+    const { position, rotation = NO_ROTATION } = collider;
+    return this.#simulation.colliders.poseAt(collider, this.#pictureTime) ?? { position, rotation };
+  }
+
   get playing(): boolean {
     return this.#loop.running;
   }
@@ -539,6 +559,7 @@ export class Water {
   }
 
   #advance(elapsed: number): void {
+    this.#pictureTime = this.#time + this.#drawnAfter(elapsed);
     for (const callback of this.#frameCallbacks) callback(elapsed);
     const { targetFps, minPixelRatio } = this.#performance;
     if (this.#governor.update(elapsed, targetFps, minPixelRatio / this.#pixelRatio)) {
@@ -583,7 +604,14 @@ export class Water {
       this.#simulation.colliders.recordRead(encoder);
       this.#render(encoder);
     });
-    this.#simulation.colliders.finishRead();
+    this.#simulation.colliders.finishRead(this.#time);
+  }
+
+  /** Seconds between the last substep so far and what is drawn at the end of this frame. */
+  #drawnAfter(elapsed: number): number {
+    const due = this.#clock.due(elapsed);
+    const { timeStep } = this.#clock;
+    return this.#performance.smoothMotion ? due : Math.floor(due / timeStep) * timeStep;
   }
 
   #resize(): void {

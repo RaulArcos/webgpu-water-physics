@@ -17,8 +17,13 @@ export class FixedStepClock {
     return this.#remainder / this.timeStep;
   }
 
+  /** Seconds after the last substep that a frame of this length ends at. */
+  due(elapsed: number): number {
+    return Math.min(Math.max(elapsed, 0), this.maxFrameSeconds) + this.#remainder;
+  }
+
   advance(elapsed: number): number {
-    const available = Math.min(Math.max(elapsed, 0), this.maxFrameSeconds) + this.#remainder;
+    const available = this.due(elapsed);
     const steps = Math.floor(available / this.timeStep);
     this.#remainder = available - steps * this.timeStep;
     return steps;

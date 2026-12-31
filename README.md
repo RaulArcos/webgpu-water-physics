@@ -6,12 +6,12 @@ Particle-based water for the browser. MLS-MPM on WebGPU compute shaders, written
   <img src="docs/images/ford.gif" width="49%" alt="A dump truck drives through a flooded road and throws up a wall of water">
   <img src="docs/images/workboat.gif" width="49%" alt="A workboat swerves from side to side at full speed and leaves a wake">
   <img src="docs/images/boat.gif" width="49%" alt="A small workboat speeding across a tank, leaving a wake and bumping a buoy">
-  <img src="docs/images/stream.gif" width="49%" alt="Water streaming past a boat that is held still">
+  <img src="docs/images/hard-turns.gif" width="49%" alt="A catamaran seen from above weaves from side to side, leaving two trails of foam">
 </p>
 
 **[Try it now](https://raularcos.github.io/water-demos/)**: all the demos, running in your browser.
 
-Everything moves by simulation. The upper two are from the `offroad` demo of [webgpu-solids-physics](https://github.com/RaulArcos/webgpu-solids-physics), which shares its tank with this engine, rendered frame by frame with more particles than it starts with. The lower two are the `boat` and `stream` demos here at their default particle counts, about 200,000. A slower GPU shows them in slow motion.
+Everything moves by simulation. The upper two are from the `offroad` demo of [webgpu-solids-physics](https://github.com/RaulArcos/webgpu-solids-physics), which shares its tank with this engine, rendered frame by frame with more particles than it starts with. Below them, the `boat` demo here at its default particle count, about 200,000, and `offroad` again, recorded live. A slower GPU shows them in slow motion.
 
 No runtime dependencies, about 50 kB gzipped.
 
@@ -75,7 +75,8 @@ Give the canvas a size in CSS. Lengths are in metres, Y is up, and the origin is
 - `water.colliders` and `water.emitters` are plain arrays. Change them whenever you like.
 - Foam and spray appear by themselves where the water breaks. Set `appearance.foam` from 0 (none) up; 1 is normal.
 - `water.gravity`, `water.viscosity` and `water.setAppearance()` work while it runs.
-- `water.camera` has an `azimuth`, `elevation`, `zoom` and `target`. Set `target` every frame to follow something.
+- `water.camera` has an `azimuth`, `elevation`, `zoom` and `target`. Set `target` every frame to follow something, or `eye` to look from a place of your choice, such as the seat of a driver.
+- `water.poseOf(collider)` is where a solid is in the next picture. A camera that follows something needs it, see below.
 - `play()`, `pause()`, `reset()` and `destroy()` do what they say.
 - The simulation pauses by itself while it is off screen.
 
@@ -93,7 +94,18 @@ water.colliders.push({
 });
 ```
 
-Its `position` and `rotation` follow the simulation, so you can read them back. `ballast` moves its weight, in metres from its middle: lower makes it stiffer, and further back raises the bow.
+Its `position`, `rotation` and `motion` follow the simulation a few frames late, so you can read them back. A camera that follows something fast needs to know where it is now, or it stutters:
+
+```ts
+water.onFrame(() => {
+  const { position, rotation } = water.poseOf(boat);
+  water.camera.target = position;
+  // Or on board:
+  water.camera.eye = { position, direction: rotateVector(rotation, [1, 0, 0]) };
+});
+```
+
+`ballast` moves its weight, in metres from its middle: lower makes it stiffer, and further back raises the bow.
 
 Give it a propeller and a rudder and it becomes a boat you can drive. Both push the real water, so there is a wash behind it, it cannot steer while it stands still, and it does nothing with its propeller in the air.
 
@@ -106,7 +118,7 @@ propeller.thrust = -30; // reverse
 rudder.normal = [-0.5, 0, 0.87]; // 30 degrees to the left
 ```
 
-Both are drawn as well. Put the propeller low, just under the keel at the stern: a moving hull leaves a hollow behind it, and a propeller in there draws air. It also needs water below it, so give a boat a sea that is deeper than its propeller reaches. A boat can have several of each, up to 64 in one tank: with two propellers that work against each other it turns on the spot. `demos/boat/machinery.ts` has a complete example.
+Both are drawn as well. Put the propeller low, just under the keel at the stern: a moving hull leaves a hollow behind it, and a propeller in there draws air. It also needs water below it, so give a boat a sea that is deeper than its propeller reaches. A boat can have several of each, up to 96 in one tank: with two propellers that work against each other it turns on the spot. `demos/boat/machinery.ts` has a complete example.
 
 `force` and `torque` push or turn a solid directly, in newtons and newton metres. Assign a new array to change them.
 
@@ -194,7 +206,8 @@ const water = await createWater(canvas, {
   particles: 95_000,
 });
 water.onFrame(() => {
-  water.detailCenter = [boat.position[0], boat.position[2]];
+  const { position } = water.poseOf(boat);
+  water.detailCenter = [position[0], position[2]];
 });
 ```
 

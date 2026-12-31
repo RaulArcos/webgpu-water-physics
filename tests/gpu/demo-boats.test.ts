@@ -20,7 +20,10 @@ describe.skipIf(!device)('boats of the demos', () => {
     const { positions } = await readParticles(simulation);
     const near = positions.filter((particle) => length(subtract(particle, position)) < REACH);
     const volume = near.length * simulation.config.particleSpacing ** 3;
-    return volume / ((4 / 3) * Math.PI * REACH ** 3);
+    // Part of the sphere can be below the floor.
+    const cap = Math.max(REACH - position[1], 0);
+    const room = (4 / 3) * Math.PI * REACH ** 3 - (Math.PI * cap ** 2 * (3 * REACH - cap)) / 3;
+    return volume / room;
   }
 
   // At speed there is a hollow behind the hull. A propeller in there draws air and loses its grip.
